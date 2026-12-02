@@ -1,0 +1,439 @@
+import { Fire, LS } from './fire.js';
+import * as C from './calc.js';
+import { employeePage, csvReport, brDate, brShort, brDateTime } from './report.js';
+
+const cfg = window.PONTO_CONFIG || {};
+const $ = (s, r = document) => r.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const app = $('#app');
+const WD = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+const WDLONG = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
+const MONTHS = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+
+const S = { fire: null, admin: null, employees: [], settings: C.mergeSettings(), holidays: [], absences: [], tab: 'marcacoes', pending: null };
+let apiKey = cfg.apiKey || LS.get('ponto.apiKey') || '';
+
+function toast(msg, bad = false) {
+  const t = document.createElement('div'); t.className = 'toast' + (bad ? ' bad' : ''); t.textContent = msg;
+  document.body.append(t); setTimeout(() => t.remove(), bad ? 5000 : 2600);
+}
+function modal(html) {
+  const ov = document.createElement('div'); ov.className = 'ov';
+  ov.innerHTML = `<div class="md">${html}</div>`; document.body.append(ov);
+  ov.close = () => ov.remove(); return ov;
+}
+const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : 'x' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10));
+const nowDate = () => C.todayKey();
+const nowTime = () => C.fmtClock(C.localParts(Date.now()).minutes);
+const tsFrom = (date, time) => Date.parse(`${date}T${time}:00-03:00`);
+const empName = id => S.employees.find(e => e.id === id)?.name || '(removido)';
+const settingsKey = () => S.settings;
+
+/* ---------------------------------------------------------------- login */
+function loginView(msg = '') {
+  app.innerHTML = `<div class="login"><img src="img/logo.png" alt="Mecânica Silveira"><h1>Painel do Ponto</h1>
+    <form id="lf">
+      <label>E-mail</label><input id="em" type="email" autocomplete="username" required>
+      <label>Senha</label><input id="pw" type="password" autocomplete="current-password" required>
+      ${apiKey ? '' : '<label>Chave de API da Web (só na primeira vez)</label><input id="ak" placeholder="AIza..." required>'}
+      <button class="btn" style="width:100%;margin-top:16px">Entrar</button>
+      <div class="err" id="er">${esc(msg)}</div>
+    </form></div>`;
+  $('#lf').onsubmit = async ev => {
+    ev.preventDefault(); $('#er').textContent = '';
+    if (!apiKey) apiKey = $('#ak').value.trim();
+    S.fire = new Fire(apiKey, cfg.projectId);
+    try {
+      await S.fire.signIn($('#em').value.trim(), $('#pw').value);
+      LS.set('ponto.apiKey', apiKey);
+      await boot();
+    } catch (e) { if (!cfg.apiKey && /API/.test(e.message)) { apiKey = ''; LS.del('ponto.apiKey'); } loginView(e.message); }
+  };
+}
+
+async function boot() {
+  app.innerHTML = '<div class="login">Carregando…</div>';
+  try {
+    const me = await S.fire.get('admins/' + S.fire.uid);
+    S.admin = { uid: S.fire.uid, name: me.name || me.nome || S.fire.email };
+  } catch (e) {
+    S.fire.signOut();
+    return loginView(e.status === 403 || e.status === 404
+      ? 'Este usuário não está cadastrado como gestor (coleção admins).' : 'Erro ao validar acesso: ' + e.message);
+  }
+  await reloadBase();
+  shell();
+}
+async function reloadBase() {
+  const f = S.fire;
+  const [emps, abs, hol] = await Promise.all([f.list('employees'), f.list('absences'), f.list('holidays')]);
+  S.employees = emps.map(e => ({ id: e.id, name: e.name, active: e.active !== false })).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+  S.absences = abs; S.holidays = hol;
+  try { const st = await f.get('settings/main'); S.settings = C.mergeSettings(JSON.parse(st.json)); } catch { S.settings = C.mergeSettings(); }
+}
+
+/* ---------------------------------------------------------------- shell */
+const TABS = [['marcacoes', 'Marcações'], ['ausencias', 'Ausências e feriados'], ['relatorios', 'Relatórios'], ['parametros', 'Parâmetros'], ['historico', 'Histórico de alterações']];
+function shell() {
+  app.innerHTML = `<header class="top"><img src="img/logo.png" alt=""><b>Painel do Ponto</b><span class="sp"></span>
+    <span class="who">${esc(S.admin.name)}</span><button class="btn ghost sm" id="out" style="background:none;color:#fff;border-color:#fff">Sair</button></header>
+    <nav class="tabs">${TABS.map(([k, n]) => `<button data-k="${k}" class="${S.tab === k ? 'on' : ''}">${n}</button>`).join('')}</nav><main id="main"></main>`;
+  $('#out').onclick = () => { S.fire.signOut(); loginView(); };
+  app.querySelectorAll('nav button').forEach(b => b.onclick = () => go(b.dataset.k));
+  go(S.tab);
+}
+function go(tab) {
+  S.tab = tab;
+  app.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.k === tab));
+  ({ marcacoes: viewPunches, ausencias: viewAbsences, relatorios: viewReports, parametros: viewParams, historico: viewHistory })[tab]();
+}
+const empOptions = (sel, all) => (all ? '<option value="">Todos</option>' : '') +
+  S.employees.map(e => `<option value="${e.id}" ${e.id === sel ? 'selected' : ''}>${esc(e.name)}${e.active ? '' : ' (inativo)'}</option>`).join('');
+
+/* --------------------------------------------------------------- dados */
+async function loadPunches(from, to) {
+  const docs = await S.fire.query('punches', [['workDay', '>=', from], ['workDay', '<=', to]]);
+  return docs.map(d => ({
+    id: d.id, employeeId: d.employeeId, employeeName: d.employeeName, ts: d.timestamp, workDay: d.workDay,
+    type: d.type, manual: d.source === 'manual', edited: !!d.edited, deleted: !!d.deleted, revision: d.revision || 0,
+  }));
+}
+const dataFor = punches => ({ punches, absences: S.absences, holidays: S.holidays });
+
+/* ------------------------------------------------------------ marcações */
+const filt = { emp: '', from: '', to: '', showDel: false };
+async function viewPunches() {
+  const today = nowDate();
+  if (!filt.from) { filt.from = C.addDays(today, -6); filt.to = today; }
+  $('#main').innerHTML = `<div class="card"><h2>Marcações</h2><p class="sub">Clique numa marcação para corrigir ou excluir. As alterações chegam ao relógio na próxima sincronização.</p>
+    <div class="bar"><label>Funcionário<select id="fe">${empOptions(filt.emp, true)}</select></label>
+    <label>De<input type="date" id="ff" value="${filt.from}"></label><label>Até<input type="date" id="ft" value="${filt.to}"></label>
+    <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="fd" ${filt.showDel ? 'checked' : ''}> mostrar excluídas</label>
+    <span class="grow"></span><button class="btn" id="fa">+ Incluir marcação</button></div>
+    <div id="pl">Carregando…</div></div>`;
+  const reload = () => { filt.emp = $('#fe').value; filt.from = $('#ff').value; filt.to = $('#ft').value; filt.showDel = $('#fd').checked; viewPunches(); };
+  ['fe', 'ff', 'ft', 'fd'].forEach(i => $('#' + i).onchange = reload);
+  $('#fa').onclick = () => punchDialog(null, { employeeId: filt.emp, date: filt.to || today });
+  if (!filt.from || !filt.to || filt.from > filt.to) { $('#pl').textContent = 'Período inválido.'; return; }
+  if (C.daysBetween(filt.from, filt.to).length > 93) { $('#pl').textContent = 'Escolha um período de até 93 dias.'; return; }
+  try {
+    const all = await loadPunches(filt.from, filt.to);
+    const data = dataFor(all);
+    const emps = S.employees.filter(e => !filt.emp || e.id === filt.emp);
+    const rows = [];
+    for (const e of emps) {
+      const r = C.computePeriod(e.id, filt.from, filt.to, data, S.settings, today);
+      for (const d of r.days) {
+        const raw = all.filter(p => p.employeeId === e.id && p.workDay === d.date && (filt.showDel || !p.deleted)).sort((a, b) => a.ts - b.ts);
+        if (!raw.length && !d.incomplete) continue;
+        rows.push({ e, d, raw });
+      }
+    }
+    rows.sort((a, b) => b.d.date.localeCompare(a.d.date) || a.e.name.localeCompare(b.e.name, 'pt-BR'));
+    $('#pl').innerHTML = rows.length ? `<table class="t"><thead><tr><th>Dia</th><th>Funcionário</th><th>Marcações</th><th>Situação</th><th></th></tr></thead><tbody>${rows.map(({ e, d, raw }) => `
+      <tr><td><b>${brShort(d.date)}</b> ${WD[d.weekday]}</td><td>${esc(e.name)}</td>
+      <td>${raw.map(p => `<span class="chip ${p.deleted ? 'del' : ''}" data-id="${p.id}">${C.fmtClock(C.localParts(p.ts).minutes)} <small>${p.type === 'SAIDA' ? 'Saída' : 'Entrada'}</small>${p.manual ? '<b class="fm">M</b>' : p.edited ? '<b class="fe">E</b>' : ''}</span>`).join('') || '<span class="note">nenhuma</span>'}</td>
+      <td>${statusTag(d)}</td><td><button class="btn ghost sm" data-add="${e.id}|${d.date}">+ marcação</button></td></tr>`).join('')}</tbody></table>`
+      : '<p class="note">Nenhuma marcação neste período.</p>';
+    $('#pl').querySelectorAll('.chip').forEach(c => c.onclick = () => punchDialog(all.find(p => p.id === c.dataset.id)));
+    $('#pl').querySelectorAll('[data-add]').forEach(b => b.onclick = () => { const [id, date] = b.dataset.add.split('|'); punchDialog(null, { employeeId: id, date }); });
+  } catch (e) { $('#pl').innerHTML = `<p class="err">Erro ao carregar: ${esc(e.message)}</p>`; }
+}
+function statusTag(d) {
+  if (d.incomplete) return `<span class="tag bad">Incompleto: ${esc(d.reason)}</span>`;
+  if (d.status === 'falta') return '<span class="tag pf">Falta</span>';
+  if (d.absence) return `<span class="tag pa">${esc(d.pill)}</span>`;
+  if (d.holiday) return `<span class="tag mut">${esc(d.holiday)}</span>`;
+  if (d.status === 'emandamento') return '<span class="tag mut">Em andamento</span>';
+  if (d.marks.length) return `<span class="tag ok">${C.fmtMin(d.worked)} · ${C.fmtMin(d.net, true)}</span>`;
+  return '';
+}
+
+async function writeHistory(p, action, oldV, newV) {
+  const rec = { punchId: p.id, employeeName: p.employeeName, changedAt: new Date(), action, author: S.admin.name, authorEmail: S.fire.email, origin: 'painel' };
+  if (oldV) { rec.oldTimestamp = new Date(oldV.ts); rec.oldType = oldV.type; }
+  if (newV) { rec.newTimestamp = new Date(newV.ts); rec.newType = newV.type; }
+  await S.fire.create('punchHistory', uuid(), rec);
+}
+const punchFields = p => ({
+  employeeId: p.employeeId, employeeName: p.employeeName, timestamp: new Date(p.ts), workDay: p.workDay, type: p.type,
+  suggestedType: p.suggestedType || p.type, source: p.manual ? 'manual' : 'relogio', edited: !!p.edited, deleted: !!p.deleted,
+  revision: p.revision, updatedAt: new Date(), updatedBy: S.admin.name,
+});
+
+function punchDialog(p, pre = {}) {
+  const isNew = !p;
+  const ts = p ? p.ts : null;
+  const lp = ts ? C.localParts(ts) : null;
+  const date = lp ? lp.date : (pre.date || nowDate());
+  const time = lp ? C.fmtClock(lp.minutes) : nowTime();
+  const ov = modal(`<h3>${isNew ? 'Incluir marcação' : 'Corrigir marcação'}</h3>
+    <div class="fl">Funcionário<select id="pe" ${isNew ? '' : 'disabled'}>${empOptions(p ? p.employeeId : pre.employeeId)}</select></div>
+    <div class="fl">Data<input type="date" id="pd" value="${date}"></div>
+    <div class="fl">Horário<input type="time" id="pt" value="${time}"></div>
+    <div class="fl">Tipo<select id="py"><option value="ENTRADA">Entrada</option><option value="SAIDA">Saída</option></select></div>
+    ${p ? `<div class="note">Marcação ${p.manual ? 'manual' : 'do relógio'}${p.edited ? ', já editada' : ''}${p.deleted ? ', EXCLUÍDA' : ''}.</div><div class="hist" id="ph">Carregando histórico…</div>` : ''}
+    <div class="ac">${p && !p.deleted ? '<button class="btn red" id="pdel" style="margin-right:auto">Excluir</button>' : ''}<button class="btn ghost" id="pc">Cancelar</button><button class="btn" id="ps">Salvar</button></div>`);
+  if (p) $('#py', ov).value = p.type;
+  else {
+    const suggest = () => { // alterna entrada/saída conforme as marcações já existentes do dia
+      const emp = $('#pe', ov).value, d = $('#pd', ov).value;
+      loadPunches(d, d).then(l => { $('#py', ov).value = l.filter(x => x.employeeId === emp && !x.deleted).length % 2 ? 'SAIDA' : 'ENTRADA'; }).catch(() => {});
+    };
+    $('#pe', ov).onchange = suggest; $('#pd', ov).onchange = suggest; suggest();
+  }
+  if (p) S.fire.query('punchHistory', [['punchId', '==', p.id]]).then(h => {
+    h.sort((a, b) => b.changedAt - a.changedAt);
+    $('#ph', ov).innerHTML = h.length ? '<b>Histórico</b><br>' + h.map(x => `${brDateTime(x.changedAt)} — ${{ CRIADA: 'incluída', EDITADA: 'editada', EXCLUIDA: 'excluída' }[x.action] || x.action}${x.author ? ' por ' + esc(x.author) : ' no relógio'}${x.oldTimestamp ? ` (de ${C.fmtClock(C.localParts(x.oldTimestamp).minutes)}${x.newTimestamp ? ' para ' + C.fmtClock(C.localParts(x.newTimestamp).minutes) : ''})` : ''}`).join('<br>') : 'Sem alterações registradas.';
+  }).catch(() => { $('#ph', ov).textContent = ''; });
+  $('#pc', ov).onclick = ov.close;
+  const busy = on => ov.querySelectorAll('button').forEach(b => b.disabled = on);
+  $('#ps', ov).onclick = async () => {
+    const d = $('#pd', ov).value, t = $('#pt', ov).value, type = $('#py', ov).value, emp = $('#pe', ov).value;
+    if (!d || !t || !emp) return toast('Preencha funcionário, data e horário.', true);
+    const newTs = tsFrom(d, t);
+    busy(true);
+    try {
+      if (isNew) {
+        const e = S.employees.find(x => x.id === emp);
+        const np = { id: uuid(), employeeId: emp, employeeName: e.name, ts: newTs, workDay: C.todayKey(newTs, S.settings.virada), type, manual: true, edited: false, deleted: false, revision: 1 };
+        await S.fire.set('punches/' + np.id, punchFields(np));
+        await writeHistory(np, 'CRIADA', null, np);
+        toast('Marcação incluída.');
+      } else {
+        const cur = await S.fire.get('punches/' + p.id);
+        const base = { id: p.id, employeeId: cur.employeeId, employeeName: cur.employeeName, ts: cur.timestamp, type: cur.type, suggestedType: cur.suggestedType, manual: cur.source === 'manual', revision: cur.revision || 0, deleted: !!cur.deleted };
+        if (base.ts === newTs && base.type === type) { ov.close(); return; }
+        const np = { ...base, ts: newTs, type, workDay: C.todayKey(newTs, S.settings.virada), edited: true, revision: base.revision + 1, deleted: false };
+        await S.fire.set('punches/' + p.id, punchFields(np));
+        await writeHistory(np, 'EDITADA', base, np);
+        toast('Marcação corrigida.');
+      }
+      ov.close(); go(S.tab);
+    } catch (e) { busy(false); toast('Erro ao salvar: ' + e.message, true); }
+  };
+  const del = $('#pdel', ov);
+  if (del) del.onclick = async () => {
+    if (!confirm('Excluir esta marcação? Ela fica no histórico, mas deixa de contar.')) return;
+    busy(true);
+    try {
+      const cur = await S.fire.get('punches/' + p.id);
+      const base = { id: p.id, employeeId: cur.employeeId, employeeName: cur.employeeName, ts: cur.timestamp, workDay: cur.workDay, type: cur.type, suggestedType: cur.suggestedType, manual: cur.source === 'manual', edited: !!cur.edited, revision: cur.revision || 0 };
+      const np = { ...base, deleted: true, revision: base.revision + 1 };
+      await S.fire.set('punches/' + p.id, punchFields(np));
+      await writeHistory(np, 'EXCLUIDA', base, null);
+      toast('Marcação excluída.'); ov.close(); go(S.tab);
+    } catch (e) { busy(false); toast('Erro ao excluir: ' + e.message, true); }
+  };
+}
+
+/* ----------------------------------------------------- ausências/feriados */
+const calState = { emp: '', ym: '' };
+function viewAbsences() {
+  if (!calState.ym) calState.ym = nowDate().slice(0, 7);
+  if (!calState.emp) calState.emp = S.employees.find(e => e.active)?.id || S.employees[0]?.id || '';
+  const [y, m] = calState.ym.split('-').map(Number);
+  const [from, to] = C.monthRange(calState.ym);
+  const hmap = C.holidayMap([y], S.holidays);
+  const abs = Object.fromEntries(S.absences.filter(a => a.employeeId === calState.emp).map(a => [a.date, a]));
+  const lead = C.weekday(from);
+  let cells = WD.map(d => `<div class="h">${d}</div>`).join('') + '<div class="c pad"></div>'.repeat(lead);
+  for (const d of C.daysBetween(from, to)) {
+    const wd = C.weekday(d), a = abs[d], h = hmap[d];
+    const off = !(S.settings.jornada[wd] || []).length;
+    cells += `<div class="c ${off || h ? 'off' : ''}" data-d="${d}"><span class="n">${Number(d.slice(8))}</span>
+      ${h ? `<div>${esc(h)}</div>` : ''}${a ? `<div><span class="tag ${a.type === 'falta' ? 'pf' : 'pa'}">${esc(C.ABSENCE_TYPES[a.type]?.label || a.type)}</span></div>` : ''}</div>`;
+  }
+  const localH = [...S.holidays].sort((a, b) => a.date.localeCompare(b.date));
+  $('#main').innerHTML = `<div class="two"><div class="card"><h2>Ausências por funcionário</h2><p class="sub">Clique num dia para registrar férias, atestado, folga, falta abonada ou falta.</p>
+    <div class="bar"><label>Funcionário<select id="ce">${empOptions(calState.emp)}</select></label>
+    <button class="btn ghost sm" id="cp">‹</button><b style="min-width:130px;text-align:center">${MONTHS[m - 1]} de ${y}</b><button class="btn ghost sm" id="cn">›</button></div>
+    <div class="cal">${cells}</div></div>
+    <div class="card"><h2>Feriados locais</h2><p class="sub">Os feriados nacionais já vêm cadastrados. Inclua aqui os municipais/estaduais ou dias de recesso.</p>
+    <div class="bar"><label>Data<input type="date" id="hd"></label><label class="grow">Nome<input id="hn" placeholder="Ex.: Aniversário da cidade"></label><button class="btn" id="ha">Adicionar</button></div>
+    ${localH.length ? `<table class="t"><tbody>${localH.map(h => `<tr><td>${brDate(h.date)}</td><td>${esc(h.name)}</td><td style="text-align:right"><button class="btn ghost sm" data-rm="${h.id}">Remover</button></td></tr>`).join('')}</tbody></table>` : '<p class="note">Nenhum feriado local cadastrado.</p>'}
+    <p class="note" style="margin-top:12px"><b>Feriados nacionais de ${y}:</b><br>${Object.entries(C.holidayMap([y])).sort().map(([d, n]) => `${brShort(d)} ${esc(n)}`).join(' · ')}</p></div></div>`;
+  $('#ce').onchange = () => { calState.emp = $('#ce').value; viewAbsences(); };
+  $('#cp').onclick = () => { calState.ym = C.addDays(from, -1).slice(0, 7); viewAbsences(); };
+  $('#cn').onclick = () => { calState.ym = C.addDays(to, 1).slice(0, 7); viewAbsences(); };
+  document.querySelectorAll('.cal .c[data-d]').forEach(c => c.onclick = () => absenceDialog(c.dataset.d, abs[c.dataset.d]));
+  $('#ha').onclick = async () => {
+    const d = $('#hd').value, n = $('#hn').value.trim();
+    if (!d || !n) return toast('Informe data e nome.', true);
+    try { await S.fire.set('holidays/' + d, { date: d, name: n, by: S.admin.name, updatedAt: new Date() }); await reloadBase(); toast('Feriado salvo.'); viewAbsences(); }
+    catch (e) { toast('Erro: ' + e.message, true); }
+  };
+  document.querySelectorAll('[data-rm]').forEach(b => b.onclick = async () => {
+    if (!confirm('Remover este feriado?')) return;
+    try { await S.fire.remove('holidays/' + b.dataset.rm); await reloadBase(); viewAbsences(); } catch (e) { toast('Erro: ' + e.message, true); }
+  });
+}
+function absenceDialog(date, cur) {
+  const ov = modal(`<h3>${esc(empName(calState.emp))}</h3><p class="note">${WDLONG[C.weekday(date)]}, ${brDate(date)}</p>
+    <div class="fl">Situação<select id="at">${Object.entries(C.ABSENCE_TYPES).map(([k, v]) => `<option value="${k}" ${cur?.type === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select></div>
+    <div class="fl">Até (para vários dias seguidos, ex.: férias)<input type="date" id="au" value="${date}" min="${date}"></div>
+    <div class="fl">Observação (opcional)<input id="an" value="${esc(cur?.note || '')}"></div>
+    <p class="note">Em vários dias, fins de semana e feriados são pulados. “Falta” desconta a jornada inteira do dia; as demais não descontam.</p>
+    <div class="ac">${cur ? '<button class="btn red" id="ar" style="margin-right:auto">Remover</button>' : ''}<button class="btn ghost" id="ac">Cancelar</button><button class="btn" id="as">Salvar</button></div>`);
+  $('#ac', ov).onclick = ov.close;
+  $('#as', ov).onclick = async () => {
+    const until = $('#au', ov).value || date;
+    if (until < date) return toast('A data final é anterior à inicial.', true);
+    if (C.daysBetween(date, until).length > 120) return toast('Período muito longo.', true);
+    const hm = C.holidayMap(new Set(C.daysBetween(date, until).map(d => Number(d.slice(0, 4)))), S.holidays);
+    const days = C.daysBetween(date, until).filter(d => d === date || ((S.settings.jornada[C.weekday(d)] || []).length && !hm[d]));
+    try {
+      for (const d of days) await S.fire.set(`absences/${calState.emp}_${d}`, { employeeId: calState.emp, date: d, type: $('#at', ov).value, note: $('#an', ov).value.trim(), by: S.admin.name, updatedAt: new Date() });
+      await reloadBase(); ov.close(); toast(`${days.length} dia(s) registrado(s).`); viewAbsences();
+    } catch (e) { toast('Erro: ' + e.message, true); }
+  };
+  const r = $('#ar', ov);
+  if (r) r.onclick = async () => {
+    try { await S.fire.remove(`absences/${cur.id}`); await reloadBase(); ov.close(); viewAbsences(); } catch (e) { toast('Erro: ' + e.message, true); }
+  };
+}
+
+/* ------------------------------------------------------------ relatórios */
+const rep = { from: '', to: '', ym: '', sel: null };
+function viewReports() {
+  const today = nowDate();
+  if (!rep.from) { rep.from = today.slice(0, 8) + '01'; rep.to = today; rep.ym = today.slice(0, 7); }
+  if (!rep.sel) rep.sel = new Set(S.employees.filter(e => e.active).map(e => e.id));
+  $('#main').innerHTML = `<div class="two"><div class="card"><h2>Relatório simples</h2><p class="sub">Escolha o período e os funcionários.</p>
+    <div class="bar"><label>De<input type="date" id="rf" value="${rep.from}"></label><label>Até<input type="date" id="rt" value="${rep.to}"></label></div>
+    <div class="fl note">Funcionários <span><button class="btn ghost sm" id="rall">todos</button> <button class="btn ghost sm" id="rnone">nenhum</button></span></div>
+    <div id="rl" style="display:grid;gap:4px;margin-bottom:12px">${S.employees.map(e => `<label><input type="checkbox" data-e="${e.id}" ${rep.sel.has(e.id) ? 'checked' : ''}> ${esc(e.name)}${e.active ? '' : ' (inativo)'}</label>`).join('')}</div>
+    <button class="btn" id="rgo">Gerar relatório</button></div>
+    <div class="card"><h2>Espelho de ponto mensal</h2><p class="sub">Do dia 1 ao último dia do mês, todos os funcionários em um arquivo, uma página para cada. Pode ser emitido antes do mês acabar: vai até hoje e sai marcado como parcial.</p>
+    <div class="bar"><label>Mês<input type="month" id="rm" value="${rep.ym}"></label></div>
+    <button class="btn red" id="rem">Gerar espelho do mês</button></div></div>`;
+  const sync = () => { rep.from = $('#rf').value; rep.to = $('#rt').value; rep.sel = new Set([...document.querySelectorAll('[data-e]')].filter(c => c.checked).map(c => c.dataset.e)); rep.ym = $('#rm').value; };
+  $('#rall').onclick = () => { document.querySelectorAll('[data-e]').forEach(c => c.checked = true); };
+  $('#rnone').onclick = () => { document.querySelectorAll('[data-e]').forEach(c => c.checked = false); };
+  $('#rgo').onclick = () => {
+    sync();
+    if (!rep.from || !rep.to || rep.from > rep.to) return toast('Período inválido.', true);
+    if (!rep.sel.size) return toast('Escolha ao menos um funcionário.', true);
+    if (C.daysBetween(rep.from, rep.to).length > 400) return toast('Período muito longo (máx. 400 dias).', true);
+    showReport({ title: 'Relatório de ponto', from: rep.from, to: rep.to, emps: S.employees.filter(e => rep.sel.has(e.id)), partial: false });
+  };
+  $('#rem').onclick = () => { sync(); if (!rep.ym) return toast('Escolha o mês.', true); mirror(rep.ym); };
+}
+
+async function mirror(ym) {
+  const today = nowDate();
+  const [first, last] = C.monthRange(ym);
+  if (first > today) return toast('Este mês ainda não começou.', true);
+  const to = last < today ? last : today;
+  const partial = to < last;
+  const emps = S.employees.filter(e => e.active);
+  if (!emps.length) return toast('Nenhum funcionário ativo.', true);
+  try {
+    toast('Verificando os dias…');
+    const punches = await loadPunches(first, to);
+    const inc = C.incompleteList(emps, first, to, dataFor(punches), S.settings, today);
+    const go = () => showReport({ title: 'Espelho de ponto', from: first, to, emps, partial, preloaded: punches });
+    if (!inc.length) return go();
+    const ov = modal(`<h3>Pontos incompletos</h3><p class="note">Estes dias não serão contados nos totais. Ajuste agora ou siga mesmo assim (ficam destacados em vermelho).</p>
+      <ul>${inc.map(i => `<li><b>${esc(i.name)}</b> está com ponto incompleto dia ${brShort(i.date)} <span class="note">(${esc(i.reason)})</span> <button class="btn ghost sm" data-aj="${i.employeeId}|${i.date}">Ajustar</button></li>`).join('')}</ul>
+      <div class="ac"><button class="btn ghost" id="ix">Cancelar</button><button class="btn red" id="ig">Prosseguir com o espelho</button></div>`);
+    $('#ix', ov).onclick = ov.close;
+    $('#ig', ov).onclick = () => { ov.close(); go(); };
+    ov.querySelectorAll('[data-aj]').forEach(b => b.onclick = () => {
+      const [id, d] = b.dataset.aj.split('|'); ov.close();
+      filt.emp = id; filt.from = d; filt.to = d; filt.showDel = false; go2('marcacoes');
+    });
+  } catch (e) { toast('Erro: ' + e.message, true); }
+}
+const go2 = tab => go(tab);
+
+async function showReport({ title, from, to, emps, partial, preloaded }) {
+  const rv = $('#reportView'); rv.classList.remove('hidden');
+  rv.innerHTML = '<div class="tb"><b>Gerando…</b></div>';
+  try {
+    const punches = preloaded || await loadPunches(from, to);
+    const data = dataFor(punches), today = nowDate(), issuedAt = Date.now();
+    const items = emps.map(emp => ({ emp, ...C.computePeriod(emp.id, from, to, data, S.settings, today) }));
+    const pages = items.map(it => employeePage({ emp: it.emp, from, to, days: it.days, summary: it.summary, settings: S.settings, title, issuedAt, partial, logo: 'img/logo.png' })).join('');
+    rv.innerHTML = `<div class="tb"><button class="btn ghost sm" id="rb" style="background:#fff">← Voltar</button><span class="sp"></span>
+      <span class="note" style="color:#fff">Para salvar em PDF, escolha “Salvar como PDF” na janela de impressão.</span>
+      <button class="btn sm" id="rc" style="background:#fff;color:#011235">Baixar CSV</button><button class="btn red sm" id="rp">Imprimir / PDF</button></div>${pages}`;
+    $('#rb').onclick = () => { rv.classList.add('hidden'); rv.innerHTML = ''; };
+    $('#rp').onclick = () => window.print();
+    $('#rc').onclick = () => {
+      const blob = new Blob([csvReport(items, S.settings)], { type: 'text/csv;charset=utf-8' });
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+      a.download = `ponto_${from}_a_${to}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    };
+  } catch (e) { rv.classList.add('hidden'); toast('Erro ao gerar: ' + e.message, true); }
+}
+
+/* ------------------------------------------------------------ parâmetros */
+function viewParams() {
+  const s = S.settings;
+  const jr = [1, 2, 3, 4, 5, 6, 0].map(wd => {
+    const b = s.jornada[wd] || [];
+    const v = (i, k) => b[i]?.[k] || '';
+    return `<div class="jr" data-wd="${wd}"><span class="d"><label><input type="checkbox" class="jw" ${b.length ? 'checked' : ''}> ${WDLONG[wd]}</label></span>
+      <input type="time" class="j" data-i="0" data-k="0" value="${v(0, 0)}"><input type="time" class="j" data-i="0" data-k="1" value="${v(0, 1)}">
+      <input type="time" class="j" data-i="1" data-k="0" value="${v(1, 0)}"><input type="time" class="j" data-i="1" data-k="1" value="${v(1, 1)}"></div>`;
+  }).join('');
+  $('#main').innerHTML = `<div class="card"><h2>Jornada (igual para todos)</h2><p class="sub">Marque os dias de trabalho. Dias desmarcados (fim de semana) contam tudo como hora extra. Segundo período em branco = jornada contínua.</p>
+    <div class="jr note"><span></span><span>Entrada</span><span>Saída</span><span>Entrada</span><span>Saída</span></div>${jr}</div>
+    <div class="card"><h2>Tolerâncias e arredondamento</h2><p class="sub">Cada mês é calculado separadamente (sem banco de horas).</p><div class="fg">
+    <label>Tolerância de atraso por marcação (min)<input type="number" min="0" id="pa" value="${s.tolAtrasoMarca}"></label>
+    <label>Tolerância de atraso por dia (min): abaixo disso não desconta<input type="number" min="0" id="pd" value="${s.tolAtrasoDia}"></label>
+    <label>Tolerância para começar a contar hora extra (min)<input type="number" min="0" id="pe" value="${s.tolExtraDia}"></label>
+    <label>Arredondar extras/descontos do dia<select id="rp"><option value="0">Não arredondar</option>${[5, 10, 15, 30].map(n => `<option value="${n}" ${s.arredondamento.passo === n ? 'selected' : ''}>A cada ${n} min</option>`).join('')}</select></label>
+    <label>Modo do arredondamento<select id="rm">${[['nearest', 'Para o mais próximo'], ['down', 'Para baixo'], ['up', 'Para cima']].map(([k, n]) => `<option value="${k}" ${s.arredondamento.modo === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label></div></div>
+    <div class="card"><h2>Adicional legal de hora extra</h2><p class="sub">Desativado por padrão. Quando ativo, o relatório mostra também as extras equivalentes com adicional.</p>
+    <label style="display:block;margin-bottom:10px"><input type="checkbox" id="ad" ${s.adicional.ativo ? 'checked' : ''}> Ativar adicional</label><div class="fg">
+    <label>Dia útil (%)<input type="number" min="0" id="a1" value="${s.adicional.diaUtil}"></label>
+    <label>Sábado (%)<input type="number" min="0" id="a2" value="${s.adicional.sabado}"></label>
+    <label>Domingo e feriado (%)<input type="number" min="0" id="a3" value="${s.adicional.domingoFeriado}"></label></div></div>
+    <button class="btn" id="sv">Salvar parâmetros</button> <span class="note">Vale para todos os relatórios, inclusive de meses passados.</span>`;
+  $('#sv').onclick = async () => {
+    const jornada = {};
+    document.querySelectorAll('.jr[data-wd]').forEach(row => {
+      const blocks = [];
+      if (row.querySelector('.jw').checked) for (const i of [0, 1]) {
+        const a = row.querySelector(`.j[data-i="${i}"][data-k="0"]`).value, b = row.querySelector(`.j[data-i="${i}"][data-k="1"]`).value;
+        if (a && b) blocks.push([a, b]);
+      }
+      jornada[row.dataset.wd] = blocks;
+    });
+    for (const bl of Object.values(jornada)) for (const [a, b] of bl) if (C.hm(b) <= C.hm(a)) return toast('Há horário de saída antes da entrada.', true);
+    const num = id => Math.max(0, Number($('#' + id).value) || 0);
+    const ns = {
+      jornada, tolAtrasoMarca: num('pa'), tolAtrasoDia: num('pd'), tolExtraDia: num('pe'),
+      arredondamento: { passo: Number($('#rp').value), modo: $('#rm').value },
+      adicional: { ativo: $('#ad').checked, diaUtil: num('a1'), sabado: num('a2'), domingoFeriado: num('a3') }, virada: s.virada,
+    };
+    try {
+      await S.fire.set('settings/main', { json: JSON.stringify(ns), by: S.admin.name, updatedAt: new Date() });
+      S.settings = C.mergeSettings(ns); toast('Parâmetros salvos.');
+    } catch (e) { toast('Erro ao salvar: ' + e.message, true); }
+  };
+}
+
+/* ------------------------------------------------------------- histórico */
+async function viewHistory() {
+  $('#main').innerHTML = '<div class="card"><h2>Histórico de alterações</h2><p class="sub">Últimas 150 inclusões, correções e exclusões de marcações (no painel e no relógio).</p><div id="hl">Carregando…</div></div>';
+  try {
+    const h = await S.fire.query('punchHistory', [], 'changedAt', { desc: true, limit: 150 });
+    const t = ts => ts ? C.fmtClock(C.localParts(ts).minutes) : '';
+    const dt = ts => ts ? brShort(C.localParts(ts).date) : '';
+    $('#hl').innerHTML = h.length ? `<table class="t"><thead><tr><th>Quando</th><th>Quem</th><th>Funcionário</th><th>O que</th><th>Detalhe</th></tr></thead><tbody>${h.map(x => `<tr><td>${brDateTime(x.changedAt)}</td><td>${esc(x.author || 'Relógio')}</td><td>${esc(x.employeeName)}</td>
+      <td>${{ CRIADA: 'Incluída', EDITADA: 'Editada', EXCLUIDA: 'Excluída' }[x.action] || esc(x.action)}</td>
+      <td>${x.oldTimestamp ? `${dt(x.oldTimestamp)} ${t(x.oldTimestamp)}` : ''}${x.oldTimestamp && x.newTimestamp ? ' → ' : ''}${x.newTimestamp ? `${dt(x.newTimestamp)} ${t(x.newTimestamp)}` : ''}</td></tr>`).join('')}</tbody></table>` : '<p class="note">Nada registrado ainda.</p>';
+  } catch (e) { $('#hl').innerHTML = `<p class="err">Erro: ${esc(e.message)}</p>`; }
+}
+
+/* ----------------------------------------------------------------- início */
+(async function init() {
+  if (apiKey) {
+    S.fire = new Fire(apiKey, cfg.projectId);
+    if (await S.fire.resume()) return boot();
+  }
+  loginView();
+})();
