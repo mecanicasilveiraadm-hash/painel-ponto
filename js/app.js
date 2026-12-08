@@ -252,7 +252,7 @@ function viewAbsences() {
     <div class="card"><h2>Feriados locais</h2><p class="sub">Os feriados nacionais já vêm cadastrados. Inclua aqui os municipais/estaduais ou dias de recesso.</p>
     <div class="bar"><label>Data<input type="date" id="hd"></label><label class="grow">Nome<input id="hn" placeholder="Ex.: Aniversário da cidade"></label><button class="btn" id="ha">Adicionar</button></div>
     ${localH.length ? `<table class="t"><tbody>${localH.map(h => `<tr><td>${brDate(h.date)}</td><td>${esc(h.name)}</td><td style="text-align:right"><button class="btn ghost sm" data-rm="${h.id}">Remover</button></td></tr>`).join('')}</tbody></table>` : '<p class="note">Nenhum feriado local cadastrado.</p>'}
-    <p class="note" style="margin-top:12px"><b>Feriados nacionais de ${y}:</b><br>${Object.entries(C.holidayMap([y])).sort().map(([d, n]) => `${brShort(d)} ${esc(n)}`).join(' · ')}</p></div></div>`;
+    <p class="note" style="margin-top:12px"><b>Feriados pré-carregados de ${y} (nacionais, RS e Nova Petrópolis):</b><br>${Object.entries(C.holidayMap([y])).sort().map(([d, n]) => `${brShort(d)} ${esc(n)}`).join(' · ')}</p></div></div>`;
   $('#ce').onchange = () => { calState.emp = $('#ce').value; viewAbsences(); };
   $('#cp').onclick = () => { calState.ym = C.addDays(from, -1).slice(0, 7); viewAbsences(); };
   $('#cn').onclick = () => { calState.ym = C.addDays(to, 1).slice(0, 7); viewAbsences(); };

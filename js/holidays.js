@@ -1,4 +1,5 @@
-// Feriados nacionais do Brasil (fixos + Sexta-feira Santa). Datas em "AAAA-MM-DD".
+// Feriados pré-carregados (spec: _reversa_forward/002-feriados-regionais). Datas em "AAAA-MM-DD".
+// Nacionais + RS + Nova Petrópolis. Carnaval NÃO é feriado na oficina.
 const pad = n => String(n).padStart(2, '0');
 
 export function easter(year) {
@@ -23,11 +24,17 @@ export function nationalHolidays(year) {
     ['10-12', 'Nossa Senhora Aparecida'], ['11-02', 'Finados'],
     ['11-15', 'Proclamação da República'], ['11-20', 'Consciência Negra'],
     ['12-25', 'Natal'],
+    // Estadual (RS)
+    ['09-20', 'Revolução Farroupilha'],
+    // Municipais (Nova Petrópolis)
+    ['07-25', 'Dia do Colono'], ['10-31', 'Dia da Reforma'],
   ];
   const map = {};
   for (const [md, name] of fixed) map[`${year}-${md}`] = name;
   const e = easter(year);
   const goodFriday = new Date(e.getTime() - 2 * 86400000);
   map[iso(goodFriday)] = 'Sexta-feira Santa';
+  const corpusChristi = new Date(e.getTime() + 60 * 86400000);
+  map[iso(corpusChristi)] = 'Corpus Christi';
   return map;
 }
