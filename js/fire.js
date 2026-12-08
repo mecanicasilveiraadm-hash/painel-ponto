@@ -125,5 +125,10 @@ export class Fire {
   }
   /** Grava (cria ou substitui) o documento inteiro. */
   async set(path, data) { return this.#req('PATCH', `${this.base}/${path}`, { fields: fieldsToFs(data) }); }
+  /** Altera só os campos informados (updateMask), sem tocar nos demais. */
+  async patch(path, data) {
+    const mask = Object.keys(data).map(k => 'updateMask.fieldPaths=' + encodeURIComponent(k)).join('&');
+    return this.#req('PATCH', `${this.base}/${path}?${mask}`, { fields: fieldsToFs(data) });
+  }
   async remove(path) { return this.#req('DELETE', `${this.base}/${path}`); }
 }

@@ -118,3 +118,8 @@ table.rp-t{width:100%;border-collapse:collapse;font-size:11px}
   .rp-t tr{page-break-inside:avoid}
   *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 }
+/* F005: versão, novidades e Reportar problema */
+header.top .ver{background:none;border:0;color:#fff;opacity:.8;font-size:12px;text-decoration:underline;cursor:pointer;padding:2px 4px}
+header.top .rep{background:var(--red);color:#fff;border:1px solid #fff;border-radius:8px;padding:4px 10px;font-size:13px;cursor:pointer}
+.md textarea{width:100%;min-height:110px;resize:vertical}
+.news h4{margin:14px 0 4px}.news ul{margin:4px 0}

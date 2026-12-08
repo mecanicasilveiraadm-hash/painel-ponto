@@ -1,6 +1,7 @@
 import { Fire, LS } from './fire.js';
 import * as C from './calc.js';
 import { employeePage, csvReport, brDate, brShort, brDateTime } from './report.js';
+import { textoProblema, linkWhatsApp, numeroWhatsApp, limparTexto, MAX_TEXTO } from './problema.js';
 
 const cfg = window.PONTO_CONFIG || {};
 const $ = (s, r = document) => r.querySelector(s);
@@ -10,7 +11,8 @@ const WD = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
 const WDLONG = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const MONTHS = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 
-const S = { fire: null, admin: null, employees: [], settings: C.mergeSettings(), holidays: [], absences: [], tab: 'marcacoes', pending: null };
+const S = { fire: null, admin: null, employees: [], settings: C.mergeSettings(), holidays: [], absences: [], tab: 'marcacoes', pending: null, testMode: true, whatsapp: '' };
+const VERSION = window.PONTO_VERSION || 'dev';
 let apiKey = cfg.apiKey || LS.get('ponto.apiKey') || '';
 
 function toast(msg, bad = false) {
@@ -69,23 +71,86 @@ async function reloadBase() {
   const [emps, abs, hol] = await Promise.all([f.list('employees'), f.list('absences'), f.list('holidays')]);
   S.employees = emps.map(e => ({ id: e.id, name: e.name, active: e.active !== false })).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
   S.absences = abs; S.holidays = hol;
-  try { const st = await f.get('settings/main'); S.settings = C.mergeSettings(JSON.parse(st.json)); } catch { S.settings = C.mergeSettings(); }
+  try { const st = await f.get('settings/main'); S.settings = C.mergeSettings(JSON.parse(st.json)); S.whatsapp = st.whatsapp || ''; } catch { S.settings = C.mergeSettings(); }
+  // Modo de testes: documento separado, que o relógio também lê. Sem documento = ligado.
+  try { const ck = await f.get('settings/clock'); S.testMode = ck.testMode !== false; } catch { S.testMode = true; }
 }
 
 /* ---------------------------------------------------------------- shell */
-const TABS = [['marcacoes', 'Marcações'], ['ausencias', 'Ausências e feriados'], ['relatorios', 'Relatórios'], ['parametros', 'Parâmetros'], ['historico', 'Histórico de alterações']];
+const BASE_TABS = [['marcacoes', 'Marcações'], ['ausencias', 'Ausências e feriados'], ['relatorios', 'Relatórios'], ['parametros', 'Parâmetros'], ['historico', 'Histórico de alterações']];
+const tabs = () => S.testMode ? [...BASE_TABS, ['problemas', 'Problemas do relógio']] : BASE_TABS;
+const tabName = k => tabs().find(([x]) => x === k)?.[1] || 'Outro';
 function shell() {
-  app.innerHTML = `<header class="top"><img src="img/logo.png" alt=""><b>Painel do Ponto</b><span class="sp"></span>
+  if (!tabs().some(([k]) => k === S.tab)) S.tab = 'marcacoes';
+  app.innerHTML = `<header class="top"><img src="img/logo.png" alt=""><b>Painel do Ponto</b><button class="ver" id="ver" title="Ver novidades">v${esc(VERSION)}</button><span class="sp"></span>
+    ${S.testMode ? '<button class="rep" id="rep">Reportar problema</button>' : ''}
     <span class="who">${esc(S.admin.name)}</span><button class="btn ghost sm" id="out" style="background:none;color:#fff;border-color:#fff">Sair</button></header>
-    <nav class="tabs">${TABS.map(([k, n]) => `<button data-k="${k}" class="${S.tab === k ? 'on' : ''}">${n}</button>`).join('')}</nav><main id="main"></main>`;
+    <nav class="tabs">${tabs().map(([k, n]) => `<button data-k="${k}" class="${S.tab === k ? 'on' : ''}">${n}</button>`).join('')}</nav><main id="main"></main>`;
   $('#out').onclick = () => { S.fire.signOut(); loginView(); };
+  $('#ver').onclick = () => showNews();
+  if (S.testMode) $('#rep').onclick = () => reportDialog();
   app.querySelectorAll('nav button').forEach(b => b.onclick = () => go(b.dataset.k));
   go(S.tab);
+  if (LS.get('ponto.novidadesVistas') !== VERSION) { LS.set('ponto.novidadesVistas', VERSION); showNews(); }
 }
 function go(tab) {
   S.tab = tab;
   app.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.k === tab));
-  ({ marcacoes: viewPunches, ausencias: viewAbsences, relatorios: viewReports, parametros: viewParams, historico: viewHistory })[tab]();
+  ({ marcacoes: viewPunches, ausencias: viewAbsences, relatorios: viewReports, parametros: viewParams, historico: viewHistory, problemas: viewProblems })[tab]();
+}
+
+/* ------------------------------------------- versão e novidades (F005) */
+async function showNews() {
+  const ov = modal('<h3>Novidades</h3><p class="note">Carregando…</p>');
+  try {
+    const r = await fetch('novidades/novidades.json', { cache: 'no-cache' });
+    const lista = await r.json();
+    ov.querySelector('.md').innerHTML = `<h3>Novidades</h3><p class="note">Versão atual: <b>${esc(VERSION)}</b></p><div class="news">${lista.map(n => `<h4>${brDate(n.data)} — ${esc(n.titulo)}</h4><ul>${n.itens.map(i => `<li>${esc(i)}</li>`).join('')}</ul>`).join('')}</div>
+      <div class="ac"><button class="btn" id="nx">Fechar</button></div>`;
+  } catch (e) {
+    ov.querySelector('.md').innerHTML = `<h3>Novidades</h3><p class="err">Não foi possível carregar: ${esc(e.message)}</p><div class="ac"><button class="btn" id="nx">Fechar</button></div>`;
+  }
+  $('#nx', ov).onclick = ov.close;
+}
+
+/* --------------------------------------- Reportar problema (F005, painel) */
+function abrirWhatsApp(texto) {
+  const link = linkWhatsApp(S.whatsapp, texto);
+  if (!link) { toast('Cadastre o WhatsApp em Parâmetros.', true); return false; }
+  window.open(link, '_blank', 'noopener');
+  return true;
+}
+function reportDialog() {
+  const ov = modal(`<h3>Reportar problema</h3><p class="note">O WhatsApp abre com o texto pronto, já com a versão, a tela e a data. É só enviar.</p>
+    <div class="fl">Onde aconteceu<select id="rl">${tabs().map(([k, n]) => `<option ${k === S.tab ? 'selected' : ''}>${esc(n)}</option>`).join('')}<option>Outro</option></select></div>
+    <div class="fl">O que aconteceu<textarea id="rt" maxlength="${MAX_TEXTO}" placeholder="Ex.: o espelho saiu sem o sábado"></textarea></div>
+    <div class="ac"><button class="btn ghost" id="rc">Cancelar</button><button class="btn red" id="rs">Abrir WhatsApp</button></div>`);
+  $('#rc', ov).onclick = ov.close;
+  $('#rs', ov).onclick = () => {
+    const texto = limparTexto($('#rt', ov).value);
+    if (!texto) return toast('Descreva o problema.', true);
+    const msg = textoProblema({ texto, aparelho: 'Painel', lugar: $('#rl', ov).value, versao: VERSION, ts: Date.now(), autor: S.admin.name });
+    if (abrirWhatsApp(msg)) ov.close();
+  };
+}
+
+/* ---------------------------------------------- Problemas do relógio */
+async function viewProblems() {
+  $('#main').innerHTML = `<div class="card"><h2>Problemas do relógio</h2><p class="sub">Relatos feitos na área do administrador do relógio. Chegam na sincronização. Toque em “Enviar ao WhatsApp” para mandar o texto pronto.</p><div id="pr">Carregando…</div></div>`;
+  try {
+    const list = await S.fire.query('problems', [], 'createdAt', { desc: true, limit: 100 });
+    $('#pr').innerHTML = list.length ? `<table class="t"><thead><tr><th>Quando</th><th>Onde</th><th>Versão</th><th>O que aconteceu</th><th></th></tr></thead><tbody>${list.map(p => `
+      <tr><td>${brDateTime(p.createdAt)}</td><td>${esc(p.place)}</td><td>${esc(p.version)}</td><td style="white-space:pre-wrap">${esc(p.text)}</td>
+      <td>${p.sentAt ? `<span class="tag ok">enviado ${brDateTime(p.sentAt)}${p.sentBy ? ' · ' + esc(p.sentBy) : ''}</span> ` : ''}<button class="btn ${p.sentAt ? 'ghost' : 'red'} sm" data-pid="${esc(p.id)}">${p.sentAt ? 'Enviar de novo' : 'Enviar ao WhatsApp'}</button></td></tr>`).join('')}</tbody></table>`
+      : '<p class="note">Nenhum problema relatado no relógio.</p>';
+    $('#pr').querySelectorAll('[data-pid]').forEach(b => b.onclick = async () => {
+      const p = list.find(x => x.id === b.dataset.pid);
+      const msg = textoProblema({ texto: p.text, aparelho: 'Relógio', lugar: p.place, versao: p.version, ts: p.createdAt, autor: 'Relógio' });
+      if (!abrirWhatsApp(msg)) return;
+      try { await S.fire.patch('problems/' + p.id, { sentAt: new Date(), sentBy: S.admin.name }); viewProblems(); }
+      catch (e) { toast('WhatsApp aberto, mas não consegui marcar como enviado: ' + e.message, true); }
+    });
+  } catch (e) { $('#pr').innerHTML = `<p class="err">Erro ao carregar: ${esc(e.message)}${e.status === 403 ? ' (cole as regras novas no Firebase)' : ''}</p>`; }
 }
 const empOptions = (sel, all) => (all ? '<option value="">Todos</option>' : '') +
   S.employees.map(e => `<option value="${e.id}" ${e.id === sel ? 'selected' : ''}>${esc(e.name)}${e.active ? '' : ' (inativo)'}</option>`).join('');
@@ -391,6 +456,10 @@ function viewParams() {
     <label>Dia útil (%)<input type="number" min="0" id="a1" value="${s.adicional.diaUtil}"></label>
     <label>Sábado (%)<input type="number" min="0" id="a2" value="${s.adicional.sabado}"></label>
     <label>Domingo e feriado (%)<input type="number" min="0" id="a3" value="${s.adicional.domingoFeriado}"></label></div></div>
+    <div class="card"><h2>Modo de testes</h2><p class="sub">Enquanto ligado, aparece o botão “Reportar problema” no painel e na área do administrador do relógio (o relógio recebe em até 1 minuto). Desligue quando o sistema entrar em uso real.</p>
+    <label style="display:block;margin-bottom:10px"><input type="checkbox" id="tm" ${S.testMode ? 'checked' : ''}> Modo de testes ligado</label><div class="fg">
+    <label>WhatsApp para receber os problemas (com DDD)<input id="wz" inputmode="tel" placeholder="(54) 99999-9999" value="${esc(S.whatsapp)}"></label></div>
+    <p class="note">O número fica guardado só na nuvem, visível apenas para os gestores.</p></div>
     <button class="btn" id="sv">Salvar parâmetros</button> <span class="note">Vale para todos os relatórios, inclusive de meses passados.</span>`;
   $('#sv').onclick = async () => {
     const jornada = {};
@@ -409,9 +478,14 @@ function viewParams() {
       arredondamento: { passo: Number($('#rp').value), modo: $('#rm').value },
       adicional: { ativo: $('#ad').checked, diaUtil: num('a1'), sabado: num('a2'), domingoFeriado: num('a3') }, virada: s.virada,
     };
+    const wz = $('#wz').value.trim(), whatsapp = numeroWhatsApp(wz), testMode = $('#tm').checked;
+    if (wz && !whatsapp) return toast('WhatsApp inválido. Use DDD e número, ex.: (54) 99999-9999.', true);
     try {
-      await S.fire.set('settings/main', { json: JSON.stringify(ns), by: S.admin.name, updatedAt: new Date() });
-      S.settings = C.mergeSettings(ns); toast('Parâmetros salvos.');
+      await S.fire.set('settings/main', { json: JSON.stringify(ns), whatsapp, by: S.admin.name, updatedAt: new Date() });
+      await S.fire.set('settings/clock', { testMode, by: S.admin.name, updatedAt: new Date() });
+      const changed = testMode !== S.testMode;
+      S.settings = C.mergeSettings(ns); S.whatsapp = whatsapp; S.testMode = testMode; toast('Parâmetros salvos.');
+      if (changed) shell();
     } catch (e) { toast('Erro ao salvar: ' + e.message, true); }
   };
 }

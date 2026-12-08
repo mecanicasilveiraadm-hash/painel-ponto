@@ -7,11 +7,11 @@ export const DEFAULT_SETTINGS = {
   // jornada por dia da semana (0=domingo ... 6=sábado): lista de blocos [entrada, saída]
   jornada: {
     0: [], 6: [],
-    1: [['07:42', '12:00'], ['13:30', '18:00']],
-    2: [['07:42', '12:00'], ['13:30', '18:00']],
-    3: [['07:42', '12:00'], ['13:30', '18:00']],
-    4: [['07:42', '12:00'], ['13:30', '18:00']],
-    5: [['07:42', '12:00'], ['13:30', '18:00']],
+    1: [['08:00', '12:00'], ['13:30', '17:54']],
+    2: [['08:00', '12:00'], ['13:30', '17:54']],
+    3: [['08:00', '12:00'], ['13:30', '17:54']],
+    4: [['08:00', '12:00'], ['13:30', '17:54']],
+    5: [['08:00', '12:00'], ['13:30', '17:54']],
   },
   tolAtrasoMarca: 5,   // minutos: atraso até isso não é destacado, por marcação de entrada
   tolAtrasoDia: 10,    // minutos: falta de horas no dia até isso não gera desconto
