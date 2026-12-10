@@ -1,5 +1,13 @@
 [
   {
+    "data": "2026-12-09",
+    "titulo": "Relógio abre sozinho ao ligar o tablet",
+    "itens": [
+      "Depois de reiniciar o tablet e digitar o PIN, o relógio abre sozinho e pede para fixar na tela. Basta tocar em OK.",
+      "Na área do administrador, a linha \"Abrir ao ligar\" mostra se está pronto ou se falta permissão. Se faltar, toque em \"Dar permissão\" e ligue \"Aparecer sobre outros apps\"."
+    ]
+  },
+  {
     "data": "2026-12-08",
     "titulo": "Horário definitivo, feriados regionais e novidades",
     "itens": [
