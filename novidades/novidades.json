@@ -1,6 +1,15 @@
 [
   {
     "data": "2026-12-12",
+    "titulo": "Falta automática",
+    "itens": [
+      "Dia útil que já passou, sem nenhuma batida e sem ausência lançada, agora vira \"Falta (automática)\": desconta a jornada e o DSR.",
+      "Para desfazer, lance atestado, folga ou abono em \"Ausências\". Antes de gerar o espelho, a conferência lista essas faltas com o botão \"Lançar ausência\".",
+      "Em Parâmetros: a data a partir da qual vale (começa em 01/12/2026) e a data de admissão de cada funcionário, opcional."
+    ]
+  },
+  {
+    "data": "2026-12-12",
     "titulo": "Avisos no espelho e DSR da falta",
     "itens": [
       "A falta sem justificativa agora desconta também o DSR (um dia de descanso, hoje 7:00) no domingo seguinte, no máximo um por semana.",

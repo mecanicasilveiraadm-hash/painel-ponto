@@ -59,7 +59,7 @@ function rowFor(day, nPairs) {
   else if (counted && (day.marks.length || day.status === 'falta' || day.dsr)) {
     bal = fmtMin(day.net, true); balCls = day.net > 0 ? 'pos' : day.net < 0 ? 'neg' : 'zero';
   }
-  if (day.status === 'falta') { pill = '<span class="pill pf">Falta</span>'; worked = day.marks.length ? worked : '—'; }
+  if (day.status === 'falta') { pill = `<span class="pill pf">${day.faltaAuto ? 'Falta (automática)' : 'Falta'}</span>`; worked = day.marks.length ? worked : '—'; }
   else if (day.absence) pill = `<span class="pill ${day.absence === 'falta' ? 'pf' : 'pa'}">${esc(day.pill)}</span>`;
   if (day.absence && day.status === 'abonada' && day.absenceLabel !== day.pill) note = esc(day.absenceLabel);
   if (day.atestado) note = esc(day.absenceLabel.slice(day.pill.length).trim().replace(/^\((.*)\)$/, '$1'));

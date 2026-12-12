@@ -19,6 +19,9 @@ export const DEFAULT_SETTINGS = {
   arredondamento: { passo: 0, modo: 'nearest' }, // passo em min (0 = sem); modo nearest|down|up
   adicional: { ativo: false, diaUtil: 50, sabado: 50, domingoFeriado: 100 },
   virada: '04:00',
+  // feature 011: dia útil passado sem batida e sem ausência vira falta a partir desta data ('' = desligado)
+  faltaAutoDesde: '2026-12-01',
+  admissao: {}, // id do funcionário → 'AAAA-MM-DD' (opcional, só no painel)
 };
 
 export function mergeSettings(s) {
@@ -29,6 +32,7 @@ export function mergeSettings(s) {
     jornada: { ...d.jornada, ...(s.jornada || {}) },
     arredondamento: { ...d.arredondamento, ...(s.arredondamento || {}) },
     adicional: { ...d.adicional, ...(s.adicional || {}) },
+    admissao: { ...(s.admissao || {}) },
   };
 }
 
@@ -130,7 +134,7 @@ export function holidayMap(years, local = []) {
  * punches: [{ts, workDay, ...}] já filtrados (não excluídos) do dia
  * absence: {type} | null ; holiday: nome | null ; today: workDay atual
  */
-export function computeDay(date, punches, absence, holiday, settings, today) {
+export function computeDay(date, punches, absence, holiday, settings, today, opts = {}) {
   const S = mergeSettings(settings);
   const wd = weekday(date);
   const blocks = S.jornada[wd] || [];
@@ -142,7 +146,7 @@ export function computeDay(date, punches, absence, holiday, settings, today) {
     date, weekday: wd, marks, punches: ps, holiday: holiday || null,
     absence: absence ? absence.type : null, absenceLabel: null, pill: null,
     worked: 0, expected: 0, net: 0, extra: 0, discount: 0, extraPct: null,
-    late: [], status: 'ok', incomplete: false, reason: null, atestado: null, dsr: null, avisos: [],
+    late: [], status: 'ok', incomplete: false, reason: null, atestado: null, dsr: null, avisos: [], faltaAuto: false,
   };
   const ah = atestadoHoras(absence);
   const abType0 = absence && !ah ? ABSENCE_TYPES[absence.type] : null;
@@ -204,6 +208,10 @@ export function computeDay(date, punches, absence, holiday, settings, today) {
     if (holiday) { res.status = 'feriado'; return res; }
     if (!workingDay) { res.status = 'folgasemana'; return res; }
     if (isToday) { res.status = 'emandamento'; return res; }
+    if (!absence && opts.inicioFalta && date >= opts.inicioFalta) { // falta automática (feature 011)
+      res.status = 'falta'; res.faltaAuto = true; res.pill = 'Falta (automática)'; res.absenceLabel = 'Falta (automática)';
+      res.discount = expectedBase; res.net = -expectedBase; return res;
+    }
     res.status = 'incompleto'; res.incomplete = true; res.reason = 'sem nenhuma marcação'; return res;
   }
   if (res.status !== 'falta') res.status = holiday ? 'feriado' : (abType ? 'abonada' : 'ok');
@@ -252,10 +260,11 @@ export function computePeriod(employeeId, from, to, data, settings, today) {
   const years = new Set(daysBetween(from, to).map(d => Number(d.slice(0, 4))));
   const hmap = holidayMap(years, data.holidays || []);
   // calcula também os 6 dias antes de `from`: o DSR do primeiro domingo olha a semana anterior (feature 010)
+  const opts = { inicioFalta: inicioFalta(employeeId, S, data) };
   const all = daysBetween(addDays(from, -6), to).map(date => {
     const ps = (data.punches || []).filter(p => p.employeeId === employeeId && p.workDay === date && !p.deleted);
     const ab = (data.absences || []).find(a => a.employeeId === employeeId && a.date === date) || null;
-    return computeDay(date, ps, ab, hmap[date] || null, S, today);
+    return computeDay(date, ps, ab, hmap[date] || null, S, today, opts);
   });
   aplicaDSR(all, S);
   const days = all.filter(d => d.date >= from);
@@ -284,6 +293,23 @@ export function aplicaDSR(days, settings) {
     }
   }
   return days;
+}
+
+// Início da falta automática do funcionário (feature 011): a data mais recente entre Parâmetros e a admissão
+export function inicioFalta(employeeId, settings, data = {}) {
+  const S = mergeSettings(settings);
+  if (!S.faltaAutoDesde || (data.inativos || []).includes(employeeId)) return null;
+  const adm = S.admissao[employeeId] || '';
+  return adm > S.faltaAutoDesde ? adm : S.faltaAutoDesde;
+}
+
+export function faltaAutoList(employees, from, to, data, settings, today) {
+  const out = [];
+  for (const e of employees) {
+    const r = computePeriod(e.id, from, to, data, settings, today);
+    for (const d of r.days) if (d.faltaAuto) out.push({ employeeId: e.id, name: e.name, date: d.date });
+  }
+  return out;
 }
 
 export function incompleteList(employees, from, to, data, settings, today) {

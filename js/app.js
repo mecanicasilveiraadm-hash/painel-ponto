@@ -185,7 +185,7 @@ async function loadPunches(from, to) {
     type: d.type, manual: d.source === 'manual', edited: !!d.edited, deleted: !!d.deleted, revision: d.revision || 0,
   }));
 }
-const dataFor = punches => ({ punches, absences: S.absences, holidays: S.holidays });
+const dataFor = punches => ({ punches, absences: S.absences, holidays: S.holidays, inativos: S.employees.filter(e => !e.active).map(e => e.id) });
 
 /* ------------------------------------------------------------ marcações */
 const filt = { emp: '', from: '', to: '', showDel: false };
@@ -232,7 +232,7 @@ function statusTag(d) {
 }
 function statusTag0(d) {
   if (d.incomplete) return `<span class="tag bad">Incompleto: ${esc(d.reason)}</span>`;
-  if (d.status === 'falta') return '<span class="tag pf">Falta</span>';
+  if (d.status === 'falta') return `<span class="tag pf">${d.faltaAuto ? 'Falta (automática)' : 'Falta'}</span>`;
   if (d.atestado && d.marks.length) return `<span class="tag pa">${esc(d.absenceLabel)}</span> <span class="tag ok">${C.fmtMin(d.worked)} · ${C.fmtMin(d.net, true)}</span>`;
   if (d.absence && d.marks.length) return `<span class="tag ${d.absence === 'falta' ? 'pf' : 'pa'}">${esc(d.pill)}</span> <span class="tag ok">${C.fmtMin(d.worked)} · ${C.fmtMin(d.net, true)}</span>`;
   if (d.absence) return `<span class="tag pa">${esc(d.pill)}</span>`;
@@ -454,13 +454,22 @@ async function mirror(ym) {
     toast('Verificando os dias…');
     const punches = await loadPunches(first, to);
     const inc = C.incompleteList(emps, first, to, dataFor(punches), S.settings, today);
+    const fa = C.faltaAutoList(emps, first, to, dataFor(punches), S.settings, today);
     const go = () => showReport({ title: 'Espelho de ponto', from: first, to, emps, partial, preloaded: punches });
-    if (!inc.length) return go();
-    const ov = modal(`<h3>Pontos incompletos</h3><p class="note">Estes dias não serão contados nos totais. Ajuste agora ou siga mesmo assim (ficam destacados em vermelho).</p>
-      <ul>${inc.map(i => `<li><b>${esc(i.name)}</b> está com ponto incompleto dia ${brShort(i.date)} <span class="note">(${esc(i.reason)})</span> <button class="btn ghost sm" data-aj="${i.employeeId}|${i.date}">Ajustar</button></li>`).join('')}</ul>
+    if (!inc.length && !fa.length) return go();
+    const ov = modal(`<h3>Conferência antes do espelho</h3>
+      ${inc.length ? `<h4>Pontos incompletos</h4><p class="note">Estes dias não serão contados nos totais. Ajuste agora ou siga mesmo assim (ficam destacados em vermelho).</p>
+      <ul>${inc.map(i => `<li><b>${esc(i.name)}</b> está com ponto incompleto dia ${brShort(i.date)} <span class="note">(${esc(i.reason)})</span> <button class="btn ghost sm" data-aj="${i.employeeId}|${i.date}">Ajustar</button></li>`).join('')}</ul>` : ''}
+      ${fa.length ? `<h4>Faltas automáticas</h4><p class="note">Dias úteis sem nenhuma batida: entram como falta (descontam a jornada e o DSR). Se houver justificativa, lance a ausência.</p>
+      <ul>${fa.map(i => `<li><b>${esc(i.name)}</b> sem batidas dia ${brShort(i.date)} <button class="btn ghost sm" data-la="${i.employeeId}|${i.date}">Lançar ausência</button></li>`).join('')}</ul>` : ''}
       <div class="ac"><button class="btn ghost" id="ix">Cancelar</button><button class="btn red" id="ig">Prosseguir com o espelho</button></div>`);
     $('#ix', ov).onclick = ov.close;
     $('#ig', ov).onclick = () => { ov.close(); go(); };
+    ov.querySelectorAll('[data-la]').forEach(b => b.onclick = () => {
+      const [id, d] = b.dataset.la.split('|'); ov.close();
+      calState.emp = id; calState.ym = d.slice(0, 7); go2('ausencias');
+      absenceDialog(d, S.absences.find(a => a.employeeId === id && a.date === d));
+    });
     ov.querySelectorAll('[data-aj]').forEach(b => b.onclick = () => {
       const [id, d] = b.dataset.aj.split('|'); ov.close();
       filt.emp = id; filt.from = d; filt.to = d; filt.showDel = false; go2('marcacoes');
@@ -513,6 +522,10 @@ function viewParams() {
     <label>Dia útil (%)<input type="number" min="0" id="a1" value="${s.adicional.diaUtil}"></label>
     <label>Sábado (%)<input type="number" min="0" id="a2" value="${s.adicional.sabado}"></label>
     <label>Domingo e feriado (%)<input type="number" min="0" id="a3" value="${s.adicional.domingoFeriado}"></label></div></div>
+    <div class="card"><h2>Falta automática</h2><p class="sub">Dia útil que já passou, sem nenhuma batida e sem ausência lançada, vira “Falta (automática)”: desconta a jornada e o DSR. Para desfazer, lance atestado, folga ou abono em “Ausências”. Em branco = desligada.</p>
+    <div class="fg"><label>Falta automática a partir de<input type="date" id="fa" value="${esc(s.faltaAutoDesde || '')}"></label></div>
+    <p class="note">Data de admissão (opcional): antes dela, o funcionário não ganha falta automática. Fica guardada só no painel.</p>
+    <div class="fg">${S.employees.filter(e => e.active).map(e => `<label>${esc(e.name)}<input type="date" class="adm" data-e="${e.id}" value="${esc(s.admissao?.[e.id] || '')}"></label>`).join('')}</div></div>
     <div class="card"><h2>Modo de testes</h2><p class="sub">Enquanto ligado, aparece o botão “Reportar problema” no painel e na área do administrador do relógio (o relógio recebe em até 1 minuto). Desligue quando o sistema entrar em uso real.</p>
     <label style="display:block;margin-bottom:10px"><input type="checkbox" id="tm" ${S.testMode ? 'checked' : ''}> Modo de testes ligado</label><div class="fg">
     <label>WhatsApp para receber os problemas (com DDD)<input id="wz" inputmode="tel" placeholder="(54) 99999-9999" value="${esc(S.whatsapp)}"></label></div>
@@ -534,6 +547,8 @@ function viewParams() {
       jornada, tolAtrasoMarca: num('pa'), tolAtrasoDia: num('pd'), tolExtraDia: num('pe'),
       arredondamento: { passo: Number($('#rp').value), modo: $('#rm').value },
       adicional: { ativo: $('#ad').checked, diaUtil: num('a1'), sabado: num('a2'), domingoFeriado: num('a3') }, virada: s.virada,
+      faltaAutoDesde: $('#fa').value || '',
+      admissao: Object.fromEntries([...document.querySelectorAll('.adm')].filter(i => i.value).map(i => [i.dataset.e, i.value])),
     };
     const wz = $('#wz').value.trim(), whatsapp = numeroWhatsApp(wz), testMode = $('#tm').checked;
     if (wz && !whatsapp) return toast('WhatsApp inválido. Use DDD e número, ex.: (54) 99999-9999.', true);
