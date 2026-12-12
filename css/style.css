@@ -123,3 +123,7 @@ header.top .ver{background:none;border:0;color:#fff;opacity:.8;font-size:12px;te
 header.top .rep{background:var(--red);color:#fff;border:1px solid #fff;border-radius:8px;padding:4px 10px;font-size:13px;cursor:pointer}
 .md textarea{width:100%;min-height:110px;resize:vertical}
 .news h4{margin:14px 0 4px}.news ul{margin:4px 0}
+
+/* avisos (feature 010) */
+.tag.warn{background:#FFF4CC;color:#7A5A00;border:1px solid #E5B800}
+b.warn,.rp-warn.warn{color:#7A5A00;background:#FFF4CC;font-weight:700;padding:0 3px;border-radius:3px}

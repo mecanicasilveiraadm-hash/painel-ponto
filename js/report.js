@@ -60,13 +60,14 @@ function rowFor(day, nPairs) {
     bal = fmtMin(day.net, true); balCls = day.net > 0 ? 'pos' : day.net < 0 ? 'neg' : 'zero';
   }
   if (day.status === 'falta') { pill = '<span class="pill pf">Falta</span>'; worked = day.marks.length ? worked : '—'; }
-  else if (day.absence) pill = `<span class="pill pa">${esc(day.pill)}</span>`;
+  else if (day.absence) pill = `<span class="pill ${day.absence === 'falta' ? 'pf' : 'pa'}">${esc(day.pill)}</span>`;
   if (day.absence && day.status === 'abonada' && day.absenceLabel !== day.pill) note = esc(day.absenceLabel);
   if (day.atestado) note = esc(day.absenceLabel.slice(day.pill.length).trim().replace(/^\((.*)\)$/, '$1'));
   if (day.holiday) note = `Feriado: ${esc(day.holiday)}`;
   else if (day.status === 'folgasemana') note = 'Descanso';
   if (day.extraPct) note += (note ? ' · ' : '') + `adicional ${day.extraPct}%`;
-  if (day.dsr) note = (note ? note + ' · ' : '') + `DSR descontado −${fmtMin(day.dsr.min)} (atestado de ${brShort(day.dsr.from)})`;
+  if (day.dsr) note = (note ? note + ' · ' : '') + `DSR descontado −${fmtMin(day.dsr.min)} (${day.dsr.motivo === 'falta' ? 'falta' : 'atestado'} de ${brShort(day.dsr.from)})`;
+  if (day.avisos && day.avisos.length) note = (note ? note + ' ' : '') + day.avisos.map(a => `<b class="warn">⚠ ${esc(a)}</b>`).join(' ');
   if (day.status === 'ok' && day.expected === 0 && day.marks.length) note = (note ? note + ' · ' : '') + 'Dia sem jornada: tudo é extra';
   return `<tr class="${day.incomplete ? 'inc' : ''}"><td class="d">${brShort(day.date)} ${WD[day.weekday]}</td>${cells}<td class="w">${worked}</td><td class="b ${balCls}">${bal}</td><td class="o">${pill}${note ? `<span>${note}</span>` : ''}</td></tr>`;
 }
@@ -103,6 +104,7 @@ export function employeePage({ emp, from, to, days, summary, settings, title, is
       ${adic}
       <div class="box tot"><div class="lb">Total sugerido no período (extras + descontos)</div><div class="vl">${fmtMin(summary.total, true)}</div></div>
     </div>
+    ${shown.some(d => d.avisos && d.avisos.length) ? `<div class="rp-warn warn">${shown.filter(d => d.avisos && d.avisos.length).length} dia(s) com aviso: confira os lançamentos marcados com ⚠.</div>` : ''}
     ${summary.incompletos ? `<div class="rp-warn">${summary.incompletos} dia(s) incompleto(s) não foram contados nos totais.</div>` : ''}
     ${partialBox}
   </section>`;
@@ -115,7 +117,7 @@ export function csvReport(items, S) {
   for (const { emp, days } of items) for (const d of days) {
     if (d.status === 'futuro') continue;
     const marks = d.marks.map((m, i) => fmtClock(m) + (d.punches[i]?.manual ? ' (M)' : d.punches[i]?.edited ? ' (E)' : '')).join(' ');
-    const obs = [d.incomplete ? d.reason : d.absenceLabel || d.holiday || '', d.dsr ? `DSR descontado ${fmtMin(d.dsr.min)}` : ''].filter(Boolean).join(' · ');
+    const obs = [d.incomplete ? d.reason : d.absenceLabel || d.holiday || '', d.dsr ? `DSR descontado ${fmtMin(d.dsr.min)} (${d.dsr.motivo} de ${brShort(d.dsr.from)})` : '', ...(d.avisos || []).map(a => 'Aviso: ' + a)].filter(Boolean).join(' · ');
     lines.push([q(emp.name), brDate(d.date), WD[d.weekday], q(marks), d.incomplete ? '' : d.worked, d.extra, d.discount, q(status[d.status] || d.status), q(obs)].join(';'));
   }
   return '﻿' + lines.join('\r\n');

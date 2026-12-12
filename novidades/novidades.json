@@ -1,6 +1,15 @@
 [
   {
     "data": "2026-12-12",
+    "titulo": "Avisos no espelho e DSR da falta",
+    "itens": [
+      "A falta sem justificativa agora desconta também o DSR (um dia de descanso, hoje 7:00) no domingo seguinte, no máximo um por semana.",
+      "O atestado por horas só desconta o DSR se o dia teve horas descontadas de verdade.",
+      "Avisos amarelos no painel e no espelho: atestado em cima das batidas, falta com batidas e dia abonado com batidas. Nesses dois últimos casos as batidas valem e o dia é calculado normalmente."
+    ]
+  },
+  {
+    "data": "2026-12-12",
     "titulo": "Atestado por horas",
     "itens": [
       "Em \"Ausências e feriados\", o Atestado agora pode ser por dias inteiros (como antes) ou por horas, com a hora de início e de fim.",

@@ -142,10 +142,19 @@ export function computeDay(date, punches, absence, holiday, settings, today) {
     date, weekday: wd, marks, punches: ps, holiday: holiday || null,
     absence: absence ? absence.type : null, absenceLabel: null, pill: null,
     worked: 0, expected: 0, net: 0, extra: 0, discount: 0, extraPct: null,
-    late: [], status: 'ok', incomplete: false, reason: null, atestado: null, dsr: null,
+    late: [], status: 'ok', incomplete: false, reason: null, atestado: null, dsr: null, avisos: [],
   };
   const ah = atestadoHoras(absence);
-  const abType = absence && !ah ? ABSENCE_TYPES[absence.type] : null;
+  const abType0 = absence && !ah ? ABSENCE_TYPES[absence.type] : null;
+  // Q-20/Q-21 (feature 010): com batidas, a ausência de dia inteiro não vale para o cálculo (a marcação vence) + aviso
+  const abType = abType0 && marks.length === 0 ? abType0 : null;
+  if (abType0 && marks.length) res.avisos.push(abType0.abona ? 'Dia abonado com batidas' : 'Falta registrada, mas há batidas');
+  if (ah && marks.length) {
+    const f = hm(absence.from), t = hm(absence.to);
+    let sobre = 0;
+    for (let k = 0; k + 1 < marks.length; k += 2) sobre += Math.max(0, Math.min(t, marks[k + 1]) - Math.max(f, marks[k]));
+    if (sobre > 0) res.avisos.push('Atestado sobreposto às batidas');
+  }
 
   // atrasos (só destaque): cada entrada comparada ao início do bloco correspondente
   if (workingDay && !holiday && !(abType && abType.abona)) {
@@ -164,7 +173,7 @@ export function computeDay(date, punches, absence, holiday, settings, today) {
 
   const isToday = today && date === today;
   const isFuture = today && date > today;
-  if (abType) { res.absenceLabel = abType.label; res.pill = abType.pill || abType.label; }
+  if (abType0) { res.absenceLabel = abType0.label; res.pill = abType0.pill || abType0.label; }
   let abono = 0;
   if (ah) {
     const abona = !!absence.abona, dsr = !abona && !!absence.dsr;
@@ -242,24 +251,39 @@ export function computePeriod(employeeId, from, to, data, settings, today) {
   const S = mergeSettings(settings);
   const years = new Set(daysBetween(from, to).map(d => Number(d.slice(0, 4))));
   const hmap = holidayMap(years, data.holidays || []);
-  const days = daysBetween(from, to).map(date => {
+  // calcula também os 6 dias antes de `from`: o DSR do primeiro domingo olha a semana anterior (feature 010)
+  const all = daysBetween(addDays(from, -6), to).map(date => {
     const ps = (data.punches || []).filter(p => p.employeeId === employeeId && p.workDay === date && !p.deleted);
     const ab = (data.absences || []).find(a => a.employeeId === employeeId && a.date === date) || null;
     return computeDay(date, ps, ab, hmap[date] || null, S, today);
   });
-  // DSR (feature 009): domingo seguinte à semana (seg a sáb) com atestado por horas descontado com DSR
-  const dsr = dsrMin(S);
-  for (const d of days) {
-    if (d.weekday !== 0 || d.status === 'futuro' || !dsr) continue;
-    const ini = addDays(d.date, -6), fim = addDays(d.date, -1);
-    const src = (data.absences || [])
-      .filter(a => a.employeeId === employeeId && atestadoHoras(a) && a.dsr && !a.abona && a.date >= ini && a.date <= fim)
-      .sort((a, b) => a.date.localeCompare(b.date))[0];
-    if (!src) continue;
-    d.dsr = { min: dsr, from: src.date };
-    d.discount += dsr; d.net -= dsr;
-  }
+  aplicaDSR(all, S);
+  const days = all.filter(d => d.date >= from);
   return { days, summary: summarize(days, S) };
+}
+
+/**
+ * DSR (features 009 e 010): no domingo seguinte à semana (seg a sáb), no máximo um por semana,
+ * se na semana houve falta sem batidas ou atestado por horas "descontar DSR" que descontou horas.
+ */
+export function aplicaDSR(days, settings) {
+  const min = dsrMin(settings);
+  if (!min) return days;
+  const byDate = Object.fromEntries(days.map(d => [d.date, d]));
+  for (const d of days) {
+    if (d.weekday !== 0 || d.status === 'futuro') continue;
+    for (let k = 6; k >= 1; k--) {
+      const x = byDate[addDays(d.date, -k)];
+      if (!x) continue;
+      const motivo = x.status === 'falta' && x.marks.length === 0 ? 'falta'
+        : x.atestado && x.atestado.dsr && !x.atestado.abona && x.discount > 0 ? 'atestado' : null;
+      if (!motivo) continue;
+      d.dsr = { min, from: x.date, motivo };
+      d.discount += min; d.net -= min;
+      break;
+    }
+  }
+  return days;
 }
 
 export function incompleteList(employees, from, to, data, settings, today) {

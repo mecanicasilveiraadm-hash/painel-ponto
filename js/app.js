@@ -227,9 +227,14 @@ async function viewPunches() {
   } catch (e) { $('#pl').innerHTML = `<p class="err">Erro ao carregar: ${esc(e.message)}</p>`; }
 }
 function statusTag(d) {
+  const av = (d.avisos || []).map(a => `<span class="tag warn">⚠ ${esc(a)}</span>`).join(' ');
+  return statusTag0(d) + (av ? ' ' + av : '');
+}
+function statusTag0(d) {
   if (d.incomplete) return `<span class="tag bad">Incompleto: ${esc(d.reason)}</span>`;
   if (d.status === 'falta') return '<span class="tag pf">Falta</span>';
   if (d.atestado && d.marks.length) return `<span class="tag pa">${esc(d.absenceLabel)}</span> <span class="tag ok">${C.fmtMin(d.worked)} · ${C.fmtMin(d.net, true)}</span>`;
+  if (d.absence && d.marks.length) return `<span class="tag ${d.absence === 'falta' ? 'pf' : 'pa'}">${esc(d.pill)}</span> <span class="tag ok">${C.fmtMin(d.worked)} · ${C.fmtMin(d.net, true)}</span>`;
   if (d.absence) return `<span class="tag pa">${esc(d.pill)}</span>`;
   if (d.holiday) return `<span class="tag mut">${esc(d.holiday)}</span>`;
   if (d.status === 'emandamento') return '<span class="tag mut">Em andamento</span>';
@@ -367,7 +372,7 @@ function absenceDialog(date, cur) {
       <p class="note">Sem marcar nada, as horas fora são descontadas (atestado de comparecimento). O DSR vale a jornada da semana ÷ 6 e é descontado no domingo seguinte, uma vez por semana.</p></div>
     <div class="fl" id="auw">Até (para vários dias seguidos, ex.: férias)<input type="date" id="au" value="${date}" min="${date}"></div>
     <div class="fl">Observação (opcional)<input id="an" value="${esc(cur?.note || '')}"></div>
-    <p class="note">Em vários dias, fins de semana e feriados são pulados. “Falta” desconta a jornada inteira do dia; as demais não descontam.</p>
+    <p class="note">Em vários dias, fins de semana e feriados são pulados. “Falta” desconta a jornada inteira do dia e o DSR (domingo seguinte, um por semana); as demais não descontam. Se o dia tiver batidas, as batidas valem e aparece um aviso.</p>
     <div class="ac">${cur ? '<button class="btn red" id="ar" style="margin-right:auto">Remover</button>' : ''}<button class="btn ghost" id="ac">Cancelar</button><button class="btn" id="as">Salvar</button></div>`);
   $('#ac', ov).onclick = ov.close;
   const modoHoras = () => $('#at', ov).value === 'atestado' && $('input[name=am]:checked', ov)?.value === 'horas';
