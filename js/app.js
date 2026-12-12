@@ -219,7 +219,7 @@ async function viewPunches() {
     rows.sort((a, b) => b.d.date.localeCompare(a.d.date) || a.e.name.localeCompare(b.e.name, 'pt-BR'));
     $('#pl').innerHTML = rows.length ? `<table class="t"><thead><tr><th>Dia</th><th>Funcionário</th><th>Marcações</th><th>Situação</th><th></th></tr></thead><tbody>${rows.map(({ e, d, raw }) => `
       <tr><td><b>${brShort(d.date)}</b> ${WD[d.weekday]}</td><td>${esc(e.name)}</td>
-      <td>${raw.map(p => `<span class="chip ${p.deleted ? 'del' : ''}" data-id="${p.id}">${C.fmtClock(C.localParts(p.ts).minutes)} <small>${p.type === 'SAIDA' ? 'Saída' : 'Entrada'}</small>${p.manual ? '<b class="fm">M</b>' : p.edited ? '<b class="fe">E</b>' : ''}</span>`).join('') || '<span class="note">nenhuma</span>'}</td>
+      <td>${raw.map(p => `<span class="chip ${p.deleted ? 'del' : ''}" data-id="${p.id}">${C.fmtClock(C.localParts(p.ts).minutes)} <small>${p.type === 'SAIDA' ? 'Saída' : 'Entrada'}</small>${p.manual ? '<b class="fm">M</b>' : ''}${p.edited ? '<b class="fe">E</b>' : ''}</span>`).join('') || '<span class="note">nenhuma</span>'}</td>
       <td>${statusTag(d)}</td><td><button class="btn ghost sm" data-add="${e.id}|${d.date}">+ marcação</button></td></tr>`).join('')}</tbody></table>`
       : '<p class="note">Nenhuma marcação neste período.</p>';
     $('#pl').querySelectorAll('.chip').forEach(c => c.onclick = () => punchDialog(all.find(p => p.id === c.dataset.id)));
@@ -242,8 +242,14 @@ function statusTag0(d) {
   return '';
 }
 
-async function writeHistory(p, action, oldV, newV) {
-  const rec = { punchId: p.id, employeeName: p.employeeName, changedAt: new Date(), action, author: S.admin.name, authorEmail: S.fire.email, origin: 'painel' };
+// Rótulo do histórico. Restaurar (Q-02) vai como EDITADA + restored, porque o relógio atual só conhece 3 ações.
+const histLabel = (x, cap) => {
+  const t = x.restored ? 'restaurada' : ({ CRIADA: 'incluída', EDITADA: 'editada', EXCLUIDA: 'excluída' }[x.action] || x.action);
+  return cap ? t.charAt(0).toUpperCase() + t.slice(1) : t;
+};
+async function writeHistory(p, action, oldV, newV, extra = {}) {
+  // Q-11: a nuvem confere que author é o nome do gestor logado e authorEmail é o e-mail do login
+  const rec = { punchId: p.id, employeeName: p.employeeName, changedAt: new Date(), action, author: S.admin.name, authorEmail: S.fire.email, origin: 'painel', ...extra };
   if (oldV) { rec.oldTimestamp = new Date(oldV.ts); rec.oldType = oldV.type; }
   if (newV) { rec.newTimestamp = new Date(newV.ts); rec.newType = newV.type; }
   await S.fire.create('punchHistory', uuid(), rec);
@@ -260,31 +266,60 @@ function punchDialog(p, pre = {}) {
   const lp = ts ? C.localParts(ts) : null;
   const date = lp ? lp.date : (pre.date || nowDate());
   const time = lp ? C.fmtClock(lp.minutes) : nowTime();
-  const ov = modal(`<h3>${isNew ? 'Incluir marcação' : 'Corrigir marcação'}</h3>
+  const ro = !!(p && p.deleted); // Q-02: excluída só se vê; para voltar, "Restaurar marcação"
+  const ov = modal(`<h3>${isNew ? 'Incluir marcação' : ro ? 'Marcação excluída' : 'Corrigir marcação'}</h3>
     <div class="fl">Funcionário<select id="pe" ${isNew ? '' : 'disabled'}>${empOptions(p ? p.employeeId : pre.employeeId)}</select></div>
-    <div class="fl">Data<input type="date" id="pd" value="${date}"></div>
-    <div class="fl">Horário<input type="time" id="pt" value="${time}"></div>
-    <div class="fl">Tipo<select id="py"><option value="ENTRADA">Entrada</option><option value="SAIDA">Saída</option></select></div>
+    <div class="fl">Data<input type="date" id="pd" value="${date}" ${ro ? 'disabled' : ''}></div>
+    <div class="fl">Horário<input type="time" id="pt" value="${time}" ${ro ? 'disabled' : ''}></div>
+    <div class="fl">Tipo<select id="py" ${ro ? 'disabled' : ''}><option value="ENTRADA">Entrada</option><option value="SAIDA">Saída</option></select></div>
     ${p ? `<div class="note">Marcação ${p.manual ? 'manual' : 'do relógio'}${p.edited ? ', já editada' : ''}${p.deleted ? ', EXCLUÍDA' : ''}.</div><div class="hist" id="ph">Carregando histórico…</div>` : ''}
-    <div class="ac">${p && !p.deleted ? '<button class="btn red" id="pdel" style="margin-right:auto">Excluir</button>' : ''}<button class="btn ghost" id="pc">Cancelar</button><button class="btn" id="ps">Salvar</button></div>`);
+    ${ro ? '<p class="note">Marcação excluída não pode ser corrigida. Para ela voltar a contar, use “Restaurar marcação”.</p>' : ''}
+    <div class="ac">${p && !p.deleted ? '<button class="btn red" id="pdel" style="margin-right:auto">Excluir</button>' : ''}${ro
+      ? '<button class="btn ghost" id="pc">Fechar</button><button class="btn" id="prs">Restaurar marcação</button>'
+      : '<button class="btn ghost" id="pc">Cancelar</button><button class="btn" id="ps">Salvar</button>'}</div>`);
   if (p) $('#py', ov).value = p.type;
   else {
-    const suggest = () => { // alterna entrada/saída conforme as marcações já existentes do dia
-      const emp = $('#pe', ov).value, d = $('#pd', ov).value;
-      loadPunches(d, d).then(l => { $('#py', ov).value = l.filter(x => x.employeeId === emp && !x.deleted).length % 2 ? 'SAIDA' : 'ENTRADA'; }).catch(() => {});
+    // Q-04/Q-16: igual ao relógio (oposto da última antes do horário; sem nenhuma, horários fixos).
+    // Recalcula ao trocar funcionário, data ou horário, até o gestor escolher o tipo à mão.
+    let manualType = false, seq = 0;
+    $('#py', ov).onchange = () => { manualType = true; };
+    const suggest = () => {
+      if (manualType) return;
+      const emp = $('#pe', ov).value, d = $('#pd', ov).value, t = $('#pt', ov).value;
+      if (!d || !t) return;
+      const ts = tsFrom(d, t), wd = C.todayKey(ts, S.settings.virada), my = ++seq;
+      loadPunches(wd, wd).then(l => {
+        if (my !== seq || manualType) return;
+        $('#py', ov).value = C.sugestaoTipo(l.filter(x => x.employeeId === emp && x.workDay === wd), ts, S.settings.virada);
+      }).catch(() => {});
     };
-    $('#pe', ov).onchange = suggest; $('#pd', ov).onchange = suggest; suggest();
+    $('#pe', ov).onchange = suggest; $('#pd', ov).onchange = suggest; $('#pt', ov).onchange = suggest; suggest();
   }
   if (p) S.fire.query('punchHistory', [['punchId', '==', p.id]]).then(h => {
     h.sort((a, b) => b.changedAt - a.changedAt);
-    $('#ph', ov).innerHTML = h.length ? '<b>Histórico</b><br>' + h.map(x => `${brDateTime(x.changedAt)} — ${{ CRIADA: 'incluída', EDITADA: 'editada', EXCLUIDA: 'excluída' }[x.action] || x.action}${x.author ? ' por ' + esc(x.author) : ' no relógio'}${x.oldTimestamp ? ` (de ${C.fmtClock(C.localParts(x.oldTimestamp).minutes)}${x.newTimestamp ? ' para ' + C.fmtClock(C.localParts(x.newTimestamp).minutes) : ''})` : ''}`).join('<br>') : 'Sem alterações registradas.';
+    $('#ph', ov).innerHTML = h.length ? '<b>Histórico</b><br>' + h.map(x => `${brDateTime(x.changedAt)} — ${esc(histLabel(x))}${x.author ? ' por ' + esc(x.author) : ' no relógio'}${x.oldTimestamp ? ` (de ${C.fmtClock(C.localParts(x.oldTimestamp).minutes)}${x.newTimestamp ? ' para ' + C.fmtClock(C.localParts(x.newTimestamp).minutes) : ''})` : ''}`).join('<br>') : 'Sem alterações registradas.';
   }).catch(() => { $('#ph', ov).textContent = ''; });
   $('#pc', ov).onclick = ov.close;
   const busy = on => ov.querySelectorAll('button').forEach(b => b.disabled = on);
+  const restore = $('#prs', ov);
+  if (restore) restore.onclick = async () => {
+    busy(true);
+    try {
+      const cur = await S.fire.get('punches/' + p.id);
+      if (!cur.deleted) { toast('Esta marcação já estava valendo.'); ov.close(); go(S.tab); return; }
+      const base = { id: p.id, employeeId: cur.employeeId, employeeName: cur.employeeName, ts: cur.timestamp, workDay: cur.workDay, type: cur.type, suggestedType: cur.suggestedType, manual: cur.source === 'manual', edited: !!cur.edited, revision: cur.revision || 0 };
+      const np = { ...base, deleted: false, revision: base.revision + 1 };
+      await S.fire.set('punches/' + p.id, punchFields(np));
+      await writeHistory(np, 'EDITADA', base, np, { restored: true });
+      toast('Marcação restaurada.'); ov.close(); go(S.tab);
+    } catch (e) { busy(false); toast('Erro ao restaurar: ' + e.message, true); }
+  };
+  if (ro) return;
   $('#ps', ov).onclick = async () => {
     const d = $('#pd', ov).value, t = $('#pt', ov).value, type = $('#py', ov).value, emp = $('#pe', ov).value;
     if (!d || !t || !emp) return toast('Preencha funcionário, data e horário.', true);
     const newTs = tsFrom(d, t);
+    if (C.ehFuturo(newTs)) return toast('A data e o horário não podem estar no futuro.', true); // Q-01
     busy(true);
     try {
       if (isNew) {
@@ -296,6 +331,7 @@ function punchDialog(p, pre = {}) {
       } else {
         const cur = await S.fire.get('punches/' + p.id);
         const base = { id: p.id, employeeId: cur.employeeId, employeeName: cur.employeeName, ts: cur.timestamp, type: cur.type, suggestedType: cur.suggestedType, manual: cur.source === 'manual', revision: cur.revision || 0, deleted: !!cur.deleted };
+        if (base.deleted) { busy(false); return toast('Esta marcação foi excluída enquanto você editava. Use “Restaurar marcação”.', true); }
         if (base.ts === newTs && base.type === type) { ov.close(); return; }
         const np = { ...base, ts: newTs, type, workDay: C.todayKey(newTs, S.settings.virada), edited: true, revision: base.revision + 1, deleted: false };
         await S.fire.set('punches/' + p.id, punchFields(np));
@@ -410,8 +446,23 @@ function absenceDialog(date, cur) {
     } catch (e) { toast('Erro: ' + e.message, true); }
   };
   const r = $('#ar', ov);
-  if (r) r.onclick = async () => {
-    try { await S.fire.remove(`absences/${cur.id}`); await reloadBase(); ov.close(); viewAbsences(); } catch (e) { toast('Erro: ' + e.message, true); }
+  const removeAll = async list => {
+    try {
+      for (const a of list) await S.fire.remove(`absences/${a.id}`);
+      await reloadBase(); ov.close(); toast(list.length > 1 ? `${list.length} dias removidos.` : 'Removido.'); viewAbsences();
+    } catch (e) { await reloadBase().catch(() => {}); toast('Erro: ' + e.message, true); viewAbsences(); }
+  };
+  if (r) r.onclick = () => {
+    // Q-15: perguntar "só este dia" ou "o período todo"
+    const per = C.periodoAusencia(S.absences, calState.emp, date, S.settings, S.holidays);
+    if (per.length <= 1) return removeAll([cur]);
+    const first = per[0].date, last = per[per.length - 1].date;
+    const q = modal(`<h3>Remover ${esc(C.ABSENCE_TYPES[cur.type]?.label || cur.type)}</h3><p class="note">${esc(empName(calState.emp))}</p>
+      <p>Este lançamento faz parte de um período de <b>${per.length} dias</b>, de ${brDate(first)} a ${brDate(last)}.</p>
+      <div class="ac"><button class="btn ghost" id="qx" style="margin-right:auto">Cancelar</button><button class="btn ghost" id="q1">Só este dia (${brShort(date)})</button><button class="btn red" id="qa">O período todo (${per.length} dias)</button></div>`);
+    $('#qx', q).onclick = q.close;
+    $('#q1', q).onclick = () => { q.close(); removeAll([cur]); };
+    $('#qa', q).onclick = () => { q.close(); removeAll(per); };
   };
 }
 
@@ -448,11 +499,13 @@ async function mirror(ym) {
   if (first > today) return toast('Este mês ainda não começou.', true);
   const to = last < today ? last : today;
   const partial = to < last;
-  const emps = S.employees.filter(e => e.active);
-  if (!emps.length) return toast('Nenhum funcionário ativo.', true);
   try {
     toast('Verificando os dias…');
     const punches = await loadPunches(first, to);
+    // Q-06: inclui o desligado que teve marcação no mês ou cujo desligamento caiu no mês
+    const comMarca = new Set(punches.filter(p => !p.deleted).map(p => p.employeeId));
+    const emps = S.employees.filter(e => e.active || comMarca.has(e.id) || ((S.settings.desligamento[e.id] || '') >= first && (S.settings.desligamento[e.id] || '') <= last));
+    if (!emps.length) return toast('Nenhum funcionário para este mês.', true);
     const inc = C.incompleteList(emps, first, to, dataFor(punches), S.settings, today);
     const fa = C.faltaAutoList(emps, first, to, dataFor(punches), S.settings, today);
     const go = () => showReport({ title: 'Espelho de ponto', from: first, to, emps, partial, preloaded: punches });
@@ -525,7 +578,9 @@ function viewParams() {
     <div class="card"><h2>Falta automática</h2><p class="sub">Dia útil que já passou, sem nenhuma batida e sem ausência lançada, vira “Falta (automática)”: desconta a jornada e o DSR. Para desfazer, lance atestado, folga ou abono em “Ausências”. Em branco = desligada.</p>
     <div class="fg"><label>Falta automática a partir de<input type="date" id="fa" value="${esc(s.faltaAutoDesde || '')}"></label></div>
     <p class="note">Data de admissão (opcional): antes dela, o funcionário não ganha falta automática. Fica guardada só no painel.</p>
-    <div class="fg">${S.employees.filter(e => e.active).map(e => `<label>${esc(e.name)}<input type="date" class="adm" data-e="${e.id}" value="${esc(s.admissao?.[e.id] || '')}"></label>`).join('')}</div></div>
+    <div class="fg">${S.employees.filter(e => e.active).map(e => `<label>${esc(e.name)}<input type="date" class="adm" data-e="${e.id}" value="${esc(s.admissao?.[e.id] || '')}"></label>`).join('')}</div>
+    ${S.employees.some(e => !e.active) ? `<p class="note">Data do desligamento (último dia do vínculo) de quem foi desligado no relógio: até essa data vale a falta automática; depois dela os dias ficam em branco no espelho. Sem a data, todos os dias sem batida ficam em branco.</p>
+    <div class="fg">${S.employees.filter(e => !e.active).map(e => `<label>${esc(e.name)} (desligado)<input type="date" class="dsl" data-e="${e.id}" value="${esc(s.desligamento?.[e.id] || '')}"></label>`).join('')}</div>` : ''}</div>
     <div class="card"><h2>Modo de testes</h2><p class="sub">Enquanto ligado, aparece o botão “Reportar problema” no painel e na área do administrador do relógio (o relógio recebe em até 1 minuto). Desligue quando o sistema entrar em uso real.</p>
     <label style="display:block;margin-bottom:10px"><input type="checkbox" id="tm" ${S.testMode ? 'checked' : ''}> Modo de testes ligado</label><div class="fg">
     <label>WhatsApp para receber os problemas (com DDD)<input id="wz" inputmode="tel" placeholder="(54) 99999-9999" value="${esc(S.whatsapp)}"></label></div>
@@ -548,7 +603,12 @@ function viewParams() {
       arredondamento: { passo: Number($('#rp').value), modo: $('#rm').value },
       adicional: { ativo: $('#ad').checked, diaUtil: num('a1'), sabado: num('a2'), domingoFeriado: num('a3') }, virada: s.virada,
       faltaAutoDesde: $('#fa').value || '',
-      admissao: Object.fromEntries([...document.querySelectorAll('.adm')].filter(i => i.value).map(i => [i.dataset.e, i.value])),
+      // admissão: mantém a de quem não aparece na tela (desligado) e grava o que foi digitado
+      admissao: { ...Object.fromEntries(Object.entries(s.admissao || {}).filter(([id]) => !document.querySelector(`.adm[data-e="${id}"]`))),
+        ...Object.fromEntries([...document.querySelectorAll('.adm')].filter(i => i.value).map(i => [i.dataset.e, i.value])) },
+      // desligamento: mantém o de quem não aparece na tela (ex.: reativado) e grava o que foi digitado
+      desligamento: { ...Object.fromEntries(Object.entries(s.desligamento || {}).filter(([id]) => !document.querySelector(`.dsl[data-e="${id}"]`))),
+        ...Object.fromEntries([...document.querySelectorAll('.dsl')].filter(i => i.value).map(i => [i.dataset.e, i.value])) },
     };
     const wz = $('#wz').value.trim(), whatsapp = numeroWhatsApp(wz), testMode = $('#tm').checked;
     if (wz && !whatsapp) return toast('WhatsApp inválido. Use DDD e número, ex.: (54) 99999-9999.', true);
@@ -564,13 +624,13 @@ function viewParams() {
 
 /* ------------------------------------------------------------- histórico */
 async function viewHistory() {
-  $('#main').innerHTML = '<div class="card"><h2>Histórico de alterações</h2><p class="sub">Últimas 150 inclusões, correções e exclusões de marcações (no painel e no relógio).</p><div id="hl">Carregando…</div></div>';
+  $('#main').innerHTML = '<div class="card"><h2>Histórico de alterações</h2><p class="sub">Últimas 150 inclusões, correções, exclusões e restaurações de marcações (no painel e no relógio).</p><div id="hl">Carregando…</div></div>';
   try {
     const h = await S.fire.query('punchHistory', [], 'changedAt', { desc: true, limit: 150 });
     const t = ts => ts ? C.fmtClock(C.localParts(ts).minutes) : '';
     const dt = ts => ts ? brShort(C.localParts(ts).date) : '';
     $('#hl').innerHTML = h.length ? `<table class="t"><thead><tr><th>Quando</th><th>Quem</th><th>Funcionário</th><th>O que</th><th>Detalhe</th></tr></thead><tbody>${h.map(x => `<tr><td>${brDateTime(x.changedAt)}</td><td>${esc(x.author || 'Relógio')}</td><td>${esc(x.employeeName)}</td>
-      <td>${{ CRIADA: 'Incluída', EDITADA: 'Editada', EXCLUIDA: 'Excluída' }[x.action] || esc(x.action)}</td>
+      <td>${esc(histLabel(x, true))}</td>
       <td>${x.oldTimestamp ? `${dt(x.oldTimestamp)} ${t(x.oldTimestamp)}` : ''}${x.oldTimestamp && x.newTimestamp ? ' → ' : ''}${x.newTimestamp ? `${dt(x.newTimestamp)} ${t(x.newTimestamp)}` : ''}</td></tr>`).join('')}</tbody></table>` : '<p class="note">Nada registrado ainda.</p>';
   } catch (e) { $('#hl').innerHTML = `<p class="err">Erro: ${esc(e.message)}</p>`; }
 }

@@ -1,4 +1,4 @@
-import { fmtMin, fmtClock, hm, mergeSettings } from './calc.js';
+import { fmtMin, fmtClock, hm, mergeSettings, flagsMarca } from './calc.js';
 
 const WD = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -45,7 +45,7 @@ function cellFor(day, i) {
   const m = day.marks[i]; if (m === undefined) return '<td></td>';
   const p = day.punches[i] || {};
   const cls = day.late.includes(i) ? ' class="late"' : '';
-  const flag = p.manual ? '<b class="fm">M</b>' : p.edited ? '<b class="fe">E</b>' : '';
+  const flag = (p.manual ? '<b class="fm">M</b>' : '') + (p.edited ? '<b class="fe">E</b>' : ''); // Q-03: "M E" como no relógio
   return `<td${cls}>${fmtClock(m)}${flag}</td>`;
 }
 
@@ -65,6 +65,7 @@ function rowFor(day, nPairs) {
   if (day.atestado) note = esc(day.absenceLabel.slice(day.pill.length).trim().replace(/^\((.*)\)$/, '$1'));
   if (day.holiday) note = `Feriado: ${esc(day.holiday)}`;
   else if (day.status === 'folgasemana') note = 'Descanso';
+  if (day.status === 'desligado') note = 'Desligado';
   if (day.extraPct) note += (note ? ' · ' : '') + `adicional ${day.extraPct}%`;
   if (day.dsr) note = (note ? note + ' · ' : '') + `DSR descontado −${fmtMin(day.dsr.min)} (${day.dsr.motivo === 'falta' ? 'falta' : 'atestado'} de ${brShort(day.dsr.from)})`;
   if (day.avisos && day.avisos.length) note = (note ? note + ' ' : '') + day.avisos.map(a => `<b class="warn">⚠ ${esc(a)}</b>`).join(' ');
@@ -92,7 +93,7 @@ export function employeePage({ emp, from, to, days, summary, settings, title, is
       <div class="t2">Período: ${brDate(from)} a ${brDate(to)}</div>
       <div class="t3">Emitido em ${esc(brDateTime(issuedAt))}</div></div></div>
     <div class="rp-line"></div>
-    <div class="rp-info"><div class="box f"><div class="lb">Funcionário</div><div class="nm">${esc(emp.name)}</div>
+    <div class="rp-info"><div class="box f"><div class="lb">Funcionário</div><div class="nm">${esc(emp.name)}${emp.active === false ? ' <small>(desligado)</small>' : ''}</div>
       <div class="lb">Jornada: ${esc(jornadaText(S))}</div></div>
       <div class="box rules"><div class="lb">Regras aplicadas</div><div class="rl">${rulesText(S)}</div></div></div>
     <table class="rp-t"><thead><tr><th class="d">Dia</th>${head}<th>Trabalhadas</th><th>Extra / desc.</th><th class="o">Observação</th></tr></thead><tbody>${rows}</tbody></table>
@@ -113,12 +114,12 @@ export function employeePage({ emp, from, to, days, summary, settings, title, is
 export function csvReport(items, S) {
   const lines = [['Funcionário', 'Data', 'Dia', 'Marcações', 'Trabalhadas (min)', 'Extra (min)', 'Desconto (min)', 'Situação', 'Observação'].join(';')];
   const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const status = { ok: 'Normal', incompleto: 'Incompleto', falta: 'Falta', abonada: 'Abonada', feriado: 'Feriado', folgasemana: 'Descanso', emandamento: 'Em andamento' };
+  const status = { ok: 'Normal', incompleto: 'Incompleto', falta: 'Falta', abonada: 'Abonada', feriado: 'Feriado', folgasemana: 'Descanso', emandamento: 'Em andamento', desligado: 'Desligado' };
   for (const { emp, days } of items) for (const d of days) {
     if (d.status === 'futuro') continue;
-    const marks = d.marks.map((m, i) => fmtClock(m) + (d.punches[i]?.manual ? ' (M)' : d.punches[i]?.edited ? ' (E)' : '')).join(' ');
+    const marks = d.marks.map((m, i) => fmtClock(m) + (flagsMarca(d.punches[i]) ? ` (${flagsMarca(d.punches[i])})` : '')).join(' ');
     const obs = [d.incomplete ? d.reason : d.absenceLabel || d.holiday || '', d.dsr ? `DSR descontado ${fmtMin(d.dsr.min)} (${d.dsr.motivo} de ${brShort(d.dsr.from)})` : '', ...(d.avisos || []).map(a => 'Aviso: ' + a)].filter(Boolean).join(' · ');
-    lines.push([q(emp.name), brDate(d.date), WD[d.weekday], q(marks), d.incomplete ? '' : d.worked, d.extra, d.discount, q(status[d.status] || d.status), q(obs)].join(';'));
+    lines.push([q(emp.name + (emp.active === false ? ' (desligado)' : '')), brDate(d.date), WD[d.weekday], q(marks), d.incomplete ? '' : d.worked, d.extra, d.discount, q(status[d.status] || d.status), q(obs)].join(';'));
   }
   return '﻿' + lines.join('\r\n');
 }

@@ -1,6 +1,19 @@
 [
   {
     "data": "2026-12-12",
+    "titulo": "Painel igual ao relógio",
+    "itens": [
+      "O painel não aceita mais marcação no futuro (mais de 1 minuto à frente), como o relógio.",
+      "Marcação excluída agora só se vê. Para ela voltar a contar, use o botão \"Restaurar marcação\"; o histórico mostra \"Restaurada\".",
+      "Marcação incluída à mão e depois corrigida aparece com \"M E\", no painel, no espelho e no CSV.",
+      "Ao incluir, a sugestão de Entrada/Saída é a mesma do relógio: o oposto da última batida antes do horário escolhido.",
+      "Ao remover uma ausência lançada por período (ex.: férias), o painel pergunta: só este dia ou o período todo.",
+      "O espelho inclui quem foi desligado e teve batidas no mês. Em Parâmetros, informe a data do desligamento: até ela vale a falta automática, depois os dias ficam em branco.",
+      "A nuvem passa a conferir o nome de quem fez cada correção (é preciso colar as regras novas no Firebase)."
+    ]
+  },
+  {
+    "data": "2026-12-12",
     "titulo": "Falta automática",
     "itens": [
       "Dia útil que já passou, sem nenhuma batida e sem ausência lançada, agora vira \"Falta (automática)\": desconta a jornada e o DSR.",

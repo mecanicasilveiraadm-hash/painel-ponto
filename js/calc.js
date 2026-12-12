@@ -22,6 +22,7 @@ export const DEFAULT_SETTINGS = {
   // feature 011: dia útil passado sem batida e sem ausência vira falta a partir desta data ('' = desligado)
   faltaAutoDesde: '2026-12-01',
   admissao: {}, // id do funcionário → 'AAAA-MM-DD' (opcional, só no painel)
+  desligamento: {}, // feature 012: id do funcionário desligado → 'AAAA-MM-DD' (último dia do vínculo, só no painel)
 };
 
 export function mergeSettings(s) {
@@ -33,6 +34,7 @@ export function mergeSettings(s) {
     arredondamento: { ...d.arredondamento, ...(s.arredondamento || {}) },
     adicional: { ...d.adicional, ...(s.adicional || {}) },
     admissao: { ...(s.admissao || {}) },
+    desligamento: { ...(s.desligamento || {}) },
   };
 }
 
@@ -188,6 +190,10 @@ export function computeDay(date, punches, absence, holiday, settings, today, opt
   }
 
   if (isFuture) { res.status = 'futuro'; return res; }
+  // feature 012 (Q-06): desligado, depois do desligamento (ou sem data informada), dia sem batida fica em branco
+  if (marks.length === 0 && !absence && opts.desligado && (!opts.desligadoEm || date > opts.desligadoEm)) {
+    res.status = 'desligado'; return res;
+  }
 
   const odd = marks.length % 2 === 1;
   const expected = (holiday || (abType && abType.abona)) ? 0 : expectedBase - abono;
@@ -260,7 +266,8 @@ export function computePeriod(employeeId, from, to, data, settings, today) {
   const years = new Set(daysBetween(from, to).map(d => Number(d.slice(0, 4))));
   const hmap = holidayMap(years, data.holidays || []);
   // calcula também os 6 dias antes de `from`: o DSR do primeiro domingo olha a semana anterior (feature 010)
-  const opts = { inicioFalta: inicioFalta(employeeId, S, data) };
+  const desligado = (data.inativos || []).includes(employeeId);
+  const opts = { inicioFalta: inicioFalta(employeeId, S, data), desligado, desligadoEm: desligado ? S.desligamento[employeeId] || '' : '' };
   const all = daysBetween(addDays(from, -6), to).map(date => {
     const ps = (data.punches || []).filter(p => p.employeeId === employeeId && p.workDay === date && !p.deleted);
     const ab = (data.absences || []).find(a => a.employeeId === employeeId && a.date === date) || null;
@@ -280,7 +287,7 @@ export function aplicaDSR(days, settings) {
   if (!min) return days;
   const byDate = Object.fromEntries(days.map(d => [d.date, d]));
   for (const d of days) {
-    if (d.weekday !== 0 || d.status === 'futuro') continue;
+    if (d.weekday !== 0 || d.status === 'futuro' || d.status === 'desligado') continue;
     for (let k = 6; k >= 1; k--) {
       const x = byDate[addDays(d.date, -k)];
       if (!x) continue;
@@ -298,7 +305,8 @@ export function aplicaDSR(days, settings) {
 // Início da falta automática do funcionário (feature 011): a data mais recente entre Parâmetros e a admissão
 export function inicioFalta(employeeId, settings, data = {}) {
   const S = mergeSettings(settings);
-  if (!S.faltaAutoDesde || (data.inativos || []).includes(employeeId)) return null;
+  // desligado só tem falta automática se a data do desligamento foi informada (feature 012, D5-B)
+  if (!S.faltaAutoDesde || ((data.inativos || []).includes(employeeId) && !S.desligamento[employeeId])) return null;
   const adm = S.admissao[employeeId] || '';
   return adm > S.faltaAutoDesde ? adm : S.faltaAutoDesde;
 }
@@ -319,4 +327,55 @@ export function incompleteList(employees, from, to, data, settings, today) {
     for (const d of r.days) if (d.incomplete) out.push({ employeeId: e.id, name: e.name, date: d.date, reason: d.reason });
   }
   return out;
+}
+
+/* ---------------------------------------------- feature 012: painel igual ao relógio */
+
+/** Q-01: como no relógio, recusa data/hora mais de 1 minuto no futuro. */
+export const ehFuturo = (ts, now = Date.now()) => ts > now + 60000;
+
+/** Q-03: sinal da marcação, igual ao relógio: "M", "E" ou "M E". */
+export const flagsMarca = p => [p && p.manual ? 'M' : '', p && p.edited ? 'E' : ''].filter(Boolean).join(' ');
+
+/**
+ * Q-04/Q-16: sugestão de tipo ao incluir, igual ao relógio (PunchRules.suggest).
+ * Com marcação no dia antes do horário: o oposto da última. Sem: Saída de 11:00 a 12:45 e de 17:00 a 19:00
+ * em dia útil (seg a sex, no próprio dia civil); Entrada no resto.
+ */
+export function sugestaoTipo(punchesDoDia, ts, virada = '04:00') {
+  const antes = (punchesDoDia || []).filter(p => !p.deleted && p.ts <= ts).sort((a, b) => a.ts - b.ts);
+  if (antes.length) return antes[antes.length - 1].type === 'SAIDA' ? 'ENTRADA' : 'SAIDA';
+  const lp = localParts(ts), day = todayKey(ts, virada);
+  if (day !== lp.date) return 'ENTRADA';
+  const wd = weekday(day);
+  if (wd === 0 || wd === 6) return 'ENTRADA';
+  const m = lp.minutes;
+  return (m >= hm('11:00') && m < hm('12:45')) || (m >= hm('17:00') && m < hm('19:00')) ? 'SAIDA' : 'ENTRADA';
+}
+
+/**
+ * Q-15: "o período todo" de uma ausência = os dias seguidos com a mesma situação, pulando dias sem jornada
+ * e feriados. Atestado por horas é sempre só o dia. Retorna as ausências (documentos) em ordem de data.
+ */
+export function periodoAusencia(absences, employeeId, date, settings, localHolidays = []) {
+  const S = mergeSettings(settings);
+  const mine = Object.fromEntries((absences || []).filter(a => a.employeeId === employeeId).map(a => [a.date, a]));
+  const base = mine[date];
+  if (!base) return [];
+  if (atestadoHoras(base)) return [base];
+  const years = new Set(); for (let k = -130; k <= 130; k += 30) years.add(Number(addDays(date, k).slice(0, 4)));
+  const hmap = holidayMap(years, localHolidays);
+  const same = a => a && a.type === base.type && !atestadoHoras(a);
+  const pula = d => !(S.jornada[weekday(d)] || []).length || !!hmap[d];
+  const out = [base];
+  for (const dir of [-1, 1]) {
+    let d = date;
+    for (let k = 0; k < 130; k++) {
+      d = addDays(d, dir);
+      if (same(mine[d])) { out.push(mine[d]); continue; }
+      if (!mine[d] && pula(d)) continue;
+      break;
+    }
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date));
 }
