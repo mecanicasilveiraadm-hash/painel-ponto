@@ -1,6 +1,14 @@
 [
   {
     "data": "2026-12-12",
+    "titulo": "Atualização pelo próprio relógio",
+    "itens": [
+      "Na área do administrador, o botão \"Procurar atualização\" baixa a versão nova e abre o instalador do Android; depois de instalar, o relógio abre sozinho e pede para fixar.",
+      "Ao entrar no administrador, aparece no topo quando há atualização."
+    ]
+  },
+  {
+    "data": "2026-12-12",
     "titulo": "Correção: senha vazia no administrador",
     "itens": [
       "Tocar em Entrar sem digitar a senha fechava o relógio. Agora aparece \"Senha incorreta\" e o relógio continua aberto."
