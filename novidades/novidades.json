@@ -1,6 +1,16 @@
 [
   {
     "data": "2026-12-12",
+    "titulo": "Atestado por horas",
+    "itens": [
+      "Em \"Ausências e feriados\", o Atestado agora pode ser por dias inteiros (como antes) ou por horas, com a hora de início e de fim.",
+      "Por padrão as horas do atestado são descontadas (atestado de comparecimento). A caixinha \"Abonar as horas\" serve para os casos em que a lei obriga o abono.",
+      "A opção \"Descontar também o DSR\" desconta um dia de descanso (jornada da semana ÷ 6, hoje 7:00) no domingo seguinte, uma vez por semana.",
+      "O espelho mostra o atestado com o horário e se foi descontado ou abonado."
+    ]
+  },
+  {
+    "data": "2026-12-12",
     "titulo": "O relógio guarda as próprias falhas",
     "itens": [
       "Quando o app do relógio fecha por erro (ou o Android o fecha por travamento), ele guarda sozinho o que aconteceu, mesmo sem internet.",

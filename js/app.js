@@ -229,6 +229,7 @@ async function viewPunches() {
 function statusTag(d) {
   if (d.incomplete) return `<span class="tag bad">Incompleto: ${esc(d.reason)}</span>`;
   if (d.status === 'falta') return '<span class="tag pf">Falta</span>';
+  if (d.atestado && d.marks.length) return `<span class="tag pa">${esc(d.absenceLabel)}</span> <span class="tag ok">${C.fmtMin(d.worked)} · ${C.fmtMin(d.net, true)}</span>`;
   if (d.absence) return `<span class="tag pa">${esc(d.pill)}</span>`;
   if (d.holiday) return `<span class="tag mut">${esc(d.holiday)}</span>`;
   if (d.status === 'emandamento') return '<span class="tag mut">Em andamento</span>';
@@ -329,7 +330,7 @@ function viewAbsences() {
     const wd = C.weekday(d), a = abs[d], h = hmap[d];
     const off = !(S.settings.jornada[wd] || []).length;
     cells += `<div class="c ${off || h ? 'off' : ''}" data-d="${d}"><span class="n">${Number(d.slice(8))}</span>
-      ${h ? `<div>${esc(h)}</div>` : ''}${a ? `<div><span class="tag ${a.type === 'falta' ? 'pf' : 'pa'}">${esc(C.ABSENCE_TYPES[a.type]?.label || a.type)}</span></div>` : ''}</div>`;
+      ${h ? `<div>${esc(h)}</div>` : ''}${a ? `<div><span class="tag ${a.type === 'falta' ? 'pf' : 'pa'}">${esc(C.atestadoHoras(a) ? `Atestado ${a.from}–${a.to}` : C.ABSENCE_TYPES[a.type]?.label || a.type)}</span></div>` : ''}</div>`;
   }
   const localH = [...S.holidays].sort((a, b) => a.date.localeCompare(b.date));
   $('#main').innerHTML = `<div class="two"><div class="card"><h2>Ausências por funcionário</h2><p class="sub">Clique num dia para registrar férias, atestado, folga, falta abonada ou falta.</p>
@@ -356,14 +357,43 @@ function viewAbsences() {
   });
 }
 function absenceDialog(date, cur) {
+  const horas = C.atestadoHoras(cur);
   const ov = modal(`<h3>${esc(empName(calState.emp))}</h3><p class="note">${WDLONG[C.weekday(date)]}, ${brDate(date)}</p>
     <div class="fl">Situação<select id="at">${Object.entries(C.ABSENCE_TYPES).map(([k, v]) => `<option value="${k}" ${cur?.type === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select></div>
-    <div class="fl">Até (para vários dias seguidos, ex.: férias)<input type="date" id="au" value="${date}" min="${date}"></div>
+    <div id="amw" class="fl">Atestado de<span><label><input type="radio" name="am" value="dias" ${horas ? '' : 'checked'}> Dias inteiros</label> <label><input type="radio" name="am" value="horas" ${horas ? 'checked' : ''}> Horas</label></span></div>
+    <div id="ahw"><div class="bar"><label>Das<input type="time" id="af" value="${esc(cur?.from || '')}"></label><label>Até as<input type="time" id="ato" value="${esc(cur?.to || '')}"></label></div>
+      <label class="fl"><span><input type="checkbox" id="aab" ${cur?.abona ? 'checked' : ''}> Abonar as horas (quando a lei obriga)</span></label>
+      <label class="fl"><span><input type="checkbox" id="ads" ${cur?.dsr && !cur?.abona ? 'checked' : ''}> Descontar também o DSR</span></label>
+      <p class="note">Sem marcar nada, as horas fora são descontadas (atestado de comparecimento). O DSR vale a jornada da semana ÷ 6 e é descontado no domingo seguinte, uma vez por semana.</p></div>
+    <div class="fl" id="auw">Até (para vários dias seguidos, ex.: férias)<input type="date" id="au" value="${date}" min="${date}"></div>
     <div class="fl">Observação (opcional)<input id="an" value="${esc(cur?.note || '')}"></div>
     <p class="note">Em vários dias, fins de semana e feriados são pulados. “Falta” desconta a jornada inteira do dia; as demais não descontam.</p>
     <div class="ac">${cur ? '<button class="btn red" id="ar" style="margin-right:auto">Remover</button>' : ''}<button class="btn ghost" id="ac">Cancelar</button><button class="btn" id="as">Salvar</button></div>`);
   $('#ac', ov).onclick = ov.close;
+  const modoHoras = () => $('#at', ov).value === 'atestado' && $('input[name=am]:checked', ov)?.value === 'horas';
+  const sync = () => {
+    const at = $('#at', ov).value === 'atestado', h = modoHoras();
+    $('#amw', ov).style.display = at ? '' : 'none';
+    $('#ahw', ov).style.display = h ? '' : 'none';
+    $('#auw', ov).style.display = h ? 'none' : '';
+    $('#ads', ov).disabled = $('#aab', ov).checked;
+    if ($('#aab', ov).checked) $('#ads', ov).checked = false;
+  };
+  $('#at', ov).onchange = sync; $('#aab', ov).onchange = sync;
+  ov.querySelectorAll('input[name=am]').forEach(r => r.onchange = sync);
+  sync();
   $('#as', ov).onclick = async () => {
+    if (modoHoras()) {
+      const from = $('#af', ov).value, to = $('#ato', ov).value;
+      if (!from || !to) return toast('Informe a hora inicial e a final.', true);
+      if (to <= from) return toast('A hora final é antes da inicial.', true);
+      const abona = $('#aab', ov).checked, dsr = !abona && $('#ads', ov).checked;
+      try {
+        await S.fire.set(`absences/${calState.emp}_${date}`, { employeeId: calState.emp, date, type: 'atestado', mode: 'horas', from, to, abona, dsr, note: $('#an', ov).value.trim(), by: S.admin.name, updatedAt: new Date() });
+        await reloadBase(); ov.close(); toast('Atestado por horas registrado.'); viewAbsences();
+      } catch (e) { toast('Erro: ' + e.message, true); }
+      return;
+    }
     const until = $('#au', ov).value || date;
     if (until < date) return toast('A data final é anterior à inicial.', true);
     if (C.daysBetween(date, until).length > 120) return toast('Período muito longo.', true);

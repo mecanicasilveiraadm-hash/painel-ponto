@@ -93,6 +93,31 @@ export const ABSENCE_TYPES = {
   falta: { label: 'Falta', abona: false },
 };
 
+// Atestado por horas (feature 009): {type:'atestado', mode:'horas', from:'HH:MM', to:'HH:MM', abona, dsr}
+export const atestadoHoras = ab => !!(ab && ab.type === 'atestado' && ab.mode === 'horas' && ab.from && ab.to && hm(ab.from) < hm(ab.to));
+
+// Minutos abonados: parte de [from, to] dentro dos blocos da jornada em que não havia marcação (D1)
+export function abonoMin(blocks, from, to, marks) {
+  const f = hm(from), t = hm(to);
+  let tot = 0;
+  for (const [i, o] of blocks) {
+    const s = Math.max(f, hm(i)), e = Math.min(t, hm(o));
+    if (e <= s) continue;
+    let covered = 0;
+    for (let k = 0; k + 1 < marks.length; k += 2) covered += Math.max(0, Math.min(e, marks[k + 1]) - Math.max(s, marks[k]));
+    tot += Math.max(0, e - s - covered);
+  }
+  return tot;
+}
+
+// Valor do DSR em minutos: jornada da semana ÷ 6 (D2)
+export function dsrMin(settings) {
+  const S = mergeSettings(settings);
+  let week = 0;
+  for (let wd = 0; wd < 7; wd++) for (const [i, o] of (S.jornada[wd] || [])) week += hm(o) - hm(i);
+  return Math.round(week / 6);
+}
+
 export function holidayMap(years, local = []) {
   const map = {};
   for (const y of years) Object.assign(map, nationalHolidays(y));
@@ -117,15 +142,18 @@ export function computeDay(date, punches, absence, holiday, settings, today) {
     date, weekday: wd, marks, punches: ps, holiday: holiday || null,
     absence: absence ? absence.type : null, absenceLabel: null, pill: null,
     worked: 0, expected: 0, net: 0, extra: 0, discount: 0, extraPct: null,
-    late: [], status: 'ok', incomplete: false, reason: null,
+    late: [], status: 'ok', incomplete: false, reason: null, atestado: null, dsr: null,
   };
+  const ah = atestadoHoras(absence);
+  const abType = absence && !ah ? ABSENCE_TYPES[absence.type] : null;
 
   // atrasos (só destaque): cada entrada comparada ao início do bloco correspondente
-  if (workingDay && !holiday && !(absence && ABSENCE_TYPES[absence.type]?.abona)) {
+  if (workingDay && !holiday && !(abType && abType.abona)) {
     marks.forEach((m, i) => {
       if (i % 2 === 0) {
         const b = blocks[i / 2];
-        if (b && m > hm(b[0]) + S.tolAtrasoMarca) res.late.push(i);
+        const noAtestado = ah && hm(b?.[0] || '00:00') >= hm(absence.from) && hm(b?.[0] || '00:00') < hm(absence.to);
+        if (b && !noAtestado && m > hm(b[0]) + S.tolAtrasoMarca) res.late.push(i);
       }
     });
   }
@@ -136,13 +164,20 @@ export function computeDay(date, punches, absence, holiday, settings, today) {
 
   const isToday = today && date === today;
   const isFuture = today && date > today;
-  const abType = absence ? ABSENCE_TYPES[absence.type] : null;
   if (abType) { res.absenceLabel = abType.label; res.pill = abType.pill || abType.label; }
+  let abono = 0;
+  if (ah) {
+    const abona = !!absence.abona, dsr = !abona && !!absence.dsr;
+    abono = abona && workingDay && !holiday ? abonoMin(blocks, absence.from, absence.to, marks) : 0;
+    res.atestado = { from: absence.from, to: absence.to, abona, dsr, abonado: abono };
+    res.pill = `Atestado ${absence.from}–${absence.to}`;
+    res.absenceLabel = `${res.pill} (${abona ? 'abonado' : dsr ? 'descontado + DSR' : 'descontado'})`;
+  }
 
   if (isFuture) { res.status = 'futuro'; return res; }
 
   const odd = marks.length % 2 === 1;
-  const expected = (holiday || (abType && abType.abona)) ? 0 : expectedBase;
+  const expected = (holiday || (abType && abType.abona)) ? 0 : expectedBase - abono;
   res.expected = expected;
 
   if (odd) {
@@ -150,12 +185,13 @@ export function computeDay(date, punches, absence, holiday, settings, today) {
     res.status = 'incompleto'; res.incomplete = true; res.reason = 'marcação ímpar'; return res;
   }
 
-  if (absence && !abType.abona) { // falta injustificada
+  if (abType && !abType.abona) { // falta injustificada
     res.status = 'falta';
     if (marks.length === 0) { res.discount = expectedBase; res.net = -expectedBase; return finish(res, S, wd, false); }
   }
   if (marks.length === 0) {
-    if (absence) { res.status = abType.abona ? 'abonada' : 'falta'; return res; }
+    if (abType) { res.status = abType.abona ? 'abonada' : 'falta'; return res; }
+    if (ah && workingDay && !holiday && abono >= expectedBase) { res.status = 'abonada'; return res; }
     if (holiday) { res.status = 'feriado'; return res; }
     if (!workingDay) { res.status = 'folgasemana'; return res; }
     if (isToday) { res.status = 'emandamento'; return res; }
@@ -211,6 +247,18 @@ export function computePeriod(employeeId, from, to, data, settings, today) {
     const ab = (data.absences || []).find(a => a.employeeId === employeeId && a.date === date) || null;
     return computeDay(date, ps, ab, hmap[date] || null, S, today);
   });
+  // DSR (feature 009): domingo seguinte à semana (seg a sáb) com atestado por horas descontado com DSR
+  const dsr = dsrMin(S);
+  for (const d of days) {
+    if (d.weekday !== 0 || d.status === 'futuro' || !dsr) continue;
+    const ini = addDays(d.date, -6), fim = addDays(d.date, -1);
+    const src = (data.absences || [])
+      .filter(a => a.employeeId === employeeId && atestadoHoras(a) && a.dsr && !a.abona && a.date >= ini && a.date <= fim)
+      .sort((a, b) => a.date.localeCompare(b.date))[0];
+    if (!src) continue;
+    d.dsr = { min: dsr, from: src.date };
+    d.discount += dsr; d.net -= dsr;
+  }
   return { days, summary: summarize(days, S) };
 }
 
