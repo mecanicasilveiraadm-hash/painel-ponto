@@ -1,5 +1,12 @@
 [
   {
+    "data": "2026-12-12",
+    "titulo": "Correção: senha vazia no administrador",
+    "itens": [
+      "Tocar em Entrar sem digitar a senha fechava o relógio. Agora aparece \"Senha incorreta\" e o relógio continua aberto."
+    ]
+  },
+  {
     "data": "2026-12-09",
     "titulo": "Relógio abre sozinho ao ligar o tablet",
     "itens": [
