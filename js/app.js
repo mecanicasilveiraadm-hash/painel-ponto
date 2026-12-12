@@ -1,7 +1,7 @@
 import { Fire, LS } from './fire.js';
 import * as C from './calc.js';
 import { employeePage, csvReport, brDate, brShort, brDateTime } from './report.js';
-import { textoProblema, linkWhatsApp, numeroWhatsApp, limparTexto, MAX_TEXTO } from './problema.js';
+import { textoProblema, linkWhatsApp, numeroWhatsApp, limparTexto, MAX_TEXTO, ehFalha, resumoFalha, textoFalha, temFalhaPendente, LUGAR_FALHA } from './problema.js';
 
 const cfg = window.PONTO_CONFIG || {};
 const $ = (s, r = document) => r.querySelector(s);
@@ -11,7 +11,7 @@ const WD = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
 const WDLONG = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const MONTHS = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 
-const S = { fire: null, admin: null, employees: [], settings: C.mergeSettings(), holidays: [], absences: [], tab: 'marcacoes', pending: null, testMode: true, whatsapp: '' };
+const S = { fire: null, admin: null, employees: [], settings: C.mergeSettings(), holidays: [], absences: [], tab: 'marcacoes', pending: null, testMode: true, whatsapp: '', falhasPendentes: false };
 const VERSION = window.PONTO_VERSION || 'dev';
 let apiKey = cfg.apiKey || LS.get('ponto.apiKey') || '';
 
@@ -74,11 +74,15 @@ async function reloadBase() {
   try { const st = await f.get('settings/main'); S.settings = C.mergeSettings(JSON.parse(st.json)); S.whatsapp = st.whatsapp || ''; } catch { S.settings = C.mergeSettings(); }
   // Modo de testes: documento separado, que o relógio também lê. Sem documento = ligado.
   try { const ck = await f.get('settings/clock'); S.testMode = ck.testMode !== false; } catch { S.testMode = true; }
+  // F008 (RN-09): sem Modo de testes, a aba aparece só se houver falha automática não enviada
+  if (!S.testMode) {
+    try { S.falhasPendentes = temFalhaPendente(await f.query('problems', [], 'createdAt', { desc: true, limit: 50 })); } catch { S.falhasPendentes = false; }
+  }
 }
 
 /* ---------------------------------------------------------------- shell */
 const BASE_TABS = [['marcacoes', 'Marcações'], ['ausencias', 'Ausências e feriados'], ['relatorios', 'Relatórios'], ['parametros', 'Parâmetros'], ['historico', 'Histórico de alterações']];
-const tabs = () => S.testMode ? [...BASE_TABS, ['problemas', 'Problemas do relógio']] : BASE_TABS;
+const tabs = () => S.testMode || S.falhasPendentes ? [...BASE_TABS, ['problemas', 'Problemas do relógio']] : BASE_TABS;
 const tabName = k => tabs().find(([x]) => x === k)?.[1] || 'Outro';
 function shell() {
   if (!tabs().some(([k]) => k === S.tab)) S.tab = 'marcacoes';
@@ -136,21 +140,39 @@ function reportDialog() {
 
 /* ---------------------------------------------- Problemas do relógio */
 async function viewProblems() {
-  $('#main').innerHTML = `<div class="card"><h2>Problemas do relógio</h2><p class="sub">Relatos feitos na área do administrador do relógio. Chegam na sincronização. Toque em “Enviar ao WhatsApp” para mandar o texto pronto.</p><div id="pr">Carregando…</div></div>`;
+  $('#main').innerHTML = `<div class="card"><h2>Problemas do relógio</h2><p class="sub">Relatos feitos na área do administrador do relógio e falhas automáticas (quando o app fechou por erro). Chegam na sincronização. Toque em “Enviar ao WhatsApp” para mandar o texto pronto.</p><div id="pr">Carregando…</div></div>`;
   try {
     const list = await S.fire.query('problems', [], 'createdAt', { desc: true, limit: 100 });
     $('#pr').innerHTML = list.length ? `<table class="t"><thead><tr><th>Quando</th><th>Onde</th><th>Versão</th><th>O que aconteceu</th><th></th></tr></thead><tbody>${list.map(p => `
-      <tr><td>${brDateTime(p.createdAt)}</td><td>${esc(p.place)}</td><td>${esc(p.version)}</td><td style="white-space:pre-wrap">${esc(p.text)}</td>
+      <tr><td>${brDateTime(p.createdAt)}</td><td>${ehFalha(p) ? `<span class="tag bad">${esc(LUGAR_FALHA)}</span>` : esc(p.place)}</td><td>${esc(p.version)}</td>
+      <td style="white-space:pre-wrap">${ehFalha(p) ? `${esc(resumoFalha(p))} <button class="btn ghost sm" data-det="${esc(p.id)}">Ver detalhes</button>` : esc(p.text)}</td>
       <td>${p.sentAt ? `<span class="tag ok">enviado ${brDateTime(p.sentAt)}${p.sentBy ? ' · ' + esc(p.sentBy) : ''}</span> ` : ''}<button class="btn ${p.sentAt ? 'ghost' : 'red'} sm" data-pid="${esc(p.id)}">${p.sentAt ? 'Enviar de novo' : 'Enviar ao WhatsApp'}</button></td></tr>`).join('')}</tbody></table>`
       : '<p class="note">Nenhum problema relatado no relógio.</p>';
+    $('#pr').querySelectorAll('[data-det]').forEach(b => b.onclick = () => crashDetails(list.find(x => x.id === b.dataset.det)));
     $('#pr').querySelectorAll('[data-pid]').forEach(b => b.onclick = async () => {
       const p = list.find(x => x.id === b.dataset.pid);
-      const msg = textoProblema({ texto: p.text, aparelho: 'Relógio', lugar: p.place, versao: p.version, ts: p.createdAt, autor: 'Relógio' });
+      const msg = ehFalha(p) ? textoFalha(p)
+        : textoProblema({ texto: p.text, aparelho: 'Relógio', lugar: p.place, versao: p.version, ts: p.createdAt, autor: 'Relógio' });
       if (!abrirWhatsApp(msg)) return;
-      try { await S.fire.patch('problems/' + p.id, { sentAt: new Date(), sentBy: S.admin.name }); viewProblems(); }
-      catch (e) { toast('WhatsApp aberto, mas não consegui marcar como enviado: ' + e.message, true); }
+      try {
+        await S.fire.patch('problems/' + p.id, { sentAt: new Date(), sentBy: S.admin.name });
+        if (ehFalha(p) && !S.testMode) { S.falhasPendentes = temFalhaPendente(list.map(x => x.id === p.id ? { ...x, sentAt: 1 } : x)); }
+        viewProblems();
+      } catch (e) { toast('WhatsApp aberto, mas não consegui marcar como enviado: ' + e.message, true); }
     });
   } catch (e) { $('#pr').innerHTML = `<p class="err">Erro ao carregar: ${esc(e.message)}${e.status === 403 ? ' (cole as regras novas no Firebase)' : ''}</p>`; }
+}
+/** F008 (RN-08, RN-10): texto técnico completo da falha, com "Copiar detalhes" para colar na conversa com o Claude. */
+function crashDetails(p) {
+  const detalhe = p.detail || p.text || '';
+  const ov = modal(`<h3>Falha automática</h3><p class="note">Versão ${esc(p.version)} · ${brDateTime(p.createdAt)}${(Number(p.count) || 1) > 1 ? ` · aconteceu ${Number(p.count)} vezes, a última em ${brDateTime(p.lastAt || p.createdAt)}` : ''}</p>
+    <pre style="max-height:55vh;overflow:auto;white-space:pre-wrap;font-size:12px;background:#f4f5f8;padding:10px;border-radius:6px">${esc(detalhe)}</pre>
+    <div class="ac"><button class="btn ghost" id="dx">Fechar</button><button class="btn red" id="dc">Copiar detalhes</button></div>`);
+  $('#dx', ov).onclick = ov.close;
+  $('#dc', ov).onclick = async () => {
+    try { await navigator.clipboard.writeText(detalhe); toast('Detalhes copiados. Cole na conversa com o Claude.'); }
+    catch { toast('Não consegui copiar. Selecione o texto e copie à mão.', true); }
+  };
 }
 const empOptions = (sel, all) => (all ? '<option value="">Todos</option>' : '') +
   S.employees.map(e => `<option value="${e.id}" ${e.id === sel ? 'selected' : ''}>${esc(e.name)}${e.active ? '' : ' (inativo)'}</option>`).join('');

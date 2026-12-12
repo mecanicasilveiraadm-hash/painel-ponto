@@ -1,6 +1,15 @@
 [
   {
     "data": "2026-12-12",
+    "titulo": "O relógio guarda as próprias falhas",
+    "itens": [
+      "Quando o app do relógio fecha por erro (ou o Android o fecha por travamento), ele guarda sozinho o que aconteceu, mesmo sem internet.",
+      "A falha sobe na sincronização e aparece no painel, em \"Problemas do relógio\", com a marca \"Falha automática\". \"Ver detalhes\" mostra o texto técnico e \"Copiar detalhes\" copia tudo para passar ao Claude.",
+      "Funciona sempre, com ou sem Modo de testes. Sem o Modo de testes, a aba aparece só quando há falha ainda não enviada."
+    ]
+  },
+  {
+    "data": "2026-12-12",
     "titulo": "Atualização pelo próprio relógio",
     "itens": [
       "Na área do administrador, o botão \"Procurar atualização\" baixa a versão nova e abre o instalador do Android; depois de instalar, o relógio abre sozinho e pede para fixar.",
