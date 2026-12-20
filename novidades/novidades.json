@@ -1,5 +1,16 @@
 [
   {
+    "data": "2026-12-14",
+    "titulo": "Relógio: corrigir nome, reativar e data do termo",
+    "itens": [
+      "No relógio, em Funcionários → nome: \"Corrigir nome\". O nome novo aparece no relógio, nos relatórios e no painel, também nas marcações antigas (que não são regravadas).",
+      "Quem foi desligado aparece em \"Desligados\", com \"Reativar\": marque o termo LGPD de novo e faça as 5 fotos do rosto.",
+      "No espelho, os dias sem batida entre o desligamento e a reativação ficam em branco, sem falta e sem DSR.",
+      "A data do termo LGPD fica guardada: no cadastro e na reativação é o dia em que a caixa foi marcada; para quem já estava cadastrado, use \"Data do termo LGPD\" nas opções do funcionário. O painel mostra as datas em Parâmetros → Termo LGPD.",
+      "O histórico do relógio mostra \"Restaurada\" para a marcação restaurada no painel."
+    ]
+  },
+  {
     "data": "2026-12-12",
     "titulo": "Painel igual ao relógio",
     "itens": [

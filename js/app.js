@@ -69,7 +69,7 @@ async function boot() {
 async function reloadBase() {
   const f = S.fire;
   const [emps, abs, hol] = await Promise.all([f.list('employees'), f.list('absences'), f.list('holidays')]);
-  S.employees = emps.map(e => ({ id: e.id, name: e.name, active: e.active !== false })).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+  S.employees = emps.map(e => ({ id: e.id, name: e.name, active: e.active !== false, termoEm: e.termoEm || '', reativadoEm: e.reativadoEm || '' })).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
   S.absences = abs; S.holidays = hol;
   try { const st = await f.get('settings/main'); S.settings = C.mergeSettings(JSON.parse(st.json)); S.whatsapp = st.whatsapp || ''; } catch { S.settings = C.mergeSettings(); }
   // Modo de testes: documento separado, que o relógio também lê. Sem documento = ligado.
@@ -185,7 +185,8 @@ async function loadPunches(from, to) {
     type: d.type, manual: d.source === 'manual', edited: !!d.edited, deleted: !!d.deleted, revision: d.revision || 0,
   }));
 }
-const dataFor = punches => ({ punches, absences: S.absences, holidays: S.holidays, inativos: S.employees.filter(e => !e.active).map(e => e.id) });
+const dataFor = punches => ({ punches, absences: S.absences, holidays: S.holidays, inativos: S.employees.filter(e => !e.active).map(e => e.id),
+  reativados: Object.fromEntries(S.employees.filter(e => e.reativadoEm).map(e => [e.id, e.reativadoEm])) });
 
 /* ------------------------------------------------------------ marcações */
 const filt = { emp: '', from: '', to: '', showDel: false };
@@ -579,8 +580,11 @@ function viewParams() {
     <div class="fg"><label>Falta automática a partir de<input type="date" id="fa" value="${esc(s.faltaAutoDesde || '')}"></label></div>
     <p class="note">Data de admissão (opcional): antes dela, o funcionário não ganha falta automática. Fica guardada só no painel.</p>
     <div class="fg">${S.employees.filter(e => e.active).map(e => `<label>${esc(e.name)}<input type="date" class="adm" data-e="${e.id}" value="${esc(s.admissao?.[e.id] || '')}"></label>`).join('')}</div>
+    <p class="note">Reativado no relógio: os dias sem batida entre o desligamento e a reativação ficam em branco no espelho.</p>
     ${S.employees.some(e => !e.active) ? `<p class="note">Data do desligamento (último dia do vínculo) de quem foi desligado no relógio: até essa data vale a falta automática; depois dela os dias ficam em branco no espelho. Sem a data, todos os dias sem batida ficam em branco.</p>
     <div class="fg">${S.employees.filter(e => !e.active).map(e => `<label>${esc(e.name)} (desligado)<input type="date" class="dsl" data-e="${e.id}" value="${esc(s.desligamento?.[e.id] || '')}"></label>`).join('')}</div>` : ''}</div>
+    <div class="card"><h2>Termo LGPD</h2><p class="sub">Dia em que cada funcionário assinou o termo de consentimento. É registrado no relógio: no cadastro, na reativação ou em Funcionários → nome → “Data do termo LGPD”.</p>
+    <table class="t"><tbody>${S.employees.map(e => `<tr><td>${esc(e.name)}${e.active ? '' : ' <span class="note">(desligado)</span>'}</td><td>${e.termoEm ? 'assinado em ' + brDate(e.termoEm) : '<span class="note">sem data</span>'}${e.reativadoEm ? ` <span class="note">· reativado em ${brDate(e.reativadoEm)}</span>` : ''}</td></tr>`).join('')}</tbody></table></div>
     <div class="card"><h2>Modo de testes</h2><p class="sub">Enquanto ligado, aparece o botão “Reportar problema” no painel e na área do administrador do relógio (o relógio recebe em até 1 minuto). Desligue quando o sistema entrar em uso real.</p>
     <label style="display:block;margin-bottom:10px"><input type="checkbox" id="tm" ${S.testMode ? 'checked' : ''}> Modo de testes ligado</label><div class="fg">
     <label>WhatsApp para receber os problemas (com DDD)<input id="wz" inputmode="tel" placeholder="(54) 99999-9999" value="${esc(S.whatsapp)}"></label></div>

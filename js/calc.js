@@ -190,8 +190,10 @@ export function computeDay(date, punches, absence, holiday, settings, today, opt
   }
 
   if (isFuture) { res.status = 'futuro'; return res; }
-  // feature 012 (Q-06): desligado, depois do desligamento (ou sem data informada), dia sem batida fica em branco
-  if (marks.length === 0 && !absence && opts.desligado && (!opts.desligadoEm || date > opts.desligadoEm)) {
+  // feature 012 (Q-06): desligado, depois do desligamento (ou sem data informada), dia sem batida fica em branco.
+  // feature 013 (D3): reativado, o mesmo vale até a véspera da reativação (o período em que esteve fora).
+  const fora = opts.desligado || (opts.reativadoEm && date < opts.reativadoEm);
+  if (marks.length === 0 && !absence && fora && (!opts.desligadoEm || date > opts.desligadoEm)) {
     res.status = 'desligado'; return res;
   }
 
@@ -267,7 +269,12 @@ export function computePeriod(employeeId, from, to, data, settings, today) {
   const hmap = holidayMap(years, data.holidays || []);
   // calcula também os 6 dias antes de `from`: o DSR do primeiro domingo olha a semana anterior (feature 010)
   const desligado = (data.inativos || []).includes(employeeId);
-  const opts = { inicioFalta: inicioFalta(employeeId, S, data), desligado, desligadoEm: desligado ? S.desligamento[employeeId] || '' : '' };
+  // feature 013 (D3): data da reativação feita no relógio (employees.reativadoEm)
+  const reativadoEm = (data.reativados || {})[employeeId] || '';
+  const opts = {
+    inicioFalta: inicioFalta(employeeId, S, data), desligado, reativadoEm,
+    desligadoEm: desligado || reativadoEm ? S.desligamento[employeeId] || '' : '',
+  };
   const all = daysBetween(addDays(from, -6), to).map(date => {
     const ps = (data.punches || []).filter(p => p.employeeId === employeeId && p.workDay === date && !p.deleted);
     const ab = (data.absences || []).find(a => a.employeeId === employeeId && a.date === date) || null;
