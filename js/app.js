@@ -1,6 +1,7 @@
 import { Fire, LS } from './fire.js';
 import * as C from './calc.js';
 import { employeePage, csvReport, brDate, brShort, brDateTime } from './report.js';
+import * as V from './valores.js';
 import { textoProblema, linkWhatsApp, numeroWhatsApp, limparTexto, MAX_TEXTO, ehFalha, resumoFalha, textoFalha, temFalhaPendente, LUGAR_FALHA } from './problema.js';
 
 const cfg = window.PONTO_CONFIG || {};
@@ -411,10 +412,10 @@ function absenceDialog(date, cur) {
     <div id="ahw"><div class="bar"><label>Das<input type="time" id="af" value="${esc(cur?.from || '')}"></label><label>Até as<input type="time" id="ato" value="${esc(cur?.to || '')}"></label></div>
       <label class="fl"><span><input type="checkbox" id="aab" ${cur?.abona ? 'checked' : ''}> Abonar as horas (quando a lei obriga)</span></label>
       <label class="fl"><span><input type="checkbox" id="ads" ${cur?.dsr && !cur?.abona ? 'checked' : ''}> Descontar também o DSR</span></label>
-      <p class="note">Sem marcar nada, as horas fora são descontadas (atestado de comparecimento). O DSR vale a jornada da semana ÷ 6 e é descontado no domingo seguinte, uma vez por semana.</p></div>
+      <p class="note">Sem marcar nada, as horas fora são descontadas (atestado de comparecimento). O DSR vale a jornada da semana ÷ 6. Com a opção marcada, ele é descontado no domingo da semana seguinte se a semana fechar devendo.</p></div>
     <div class="fl" id="auw">Até (para vários dias seguidos, ex.: férias)<input type="date" id="au" value="${date}" min="${date}"></div>
     <div class="fl">Observação (opcional)<input id="an" value="${esc(cur?.note || '')}"></div>
-    <p class="note">Em vários dias, fins de semana e feriados são pulados. “Falta” desconta a jornada inteira do dia e o DSR (domingo seguinte, um por semana); as demais não descontam. Se o dia tiver batidas, as batidas valem e aparece um aviso.</p>
+    <p class="note">Em vários dias, fins de semana e feriados são pulados. “Falta” desconta a jornada inteira do dia; as demais não descontam. Se a semana fechar devendo horas, o DSR da semana seguinte também é descontado. Se o dia tiver batidas, as batidas valem e aparece um aviso.</p>
     <div class="ac">${cur ? '<button class="btn red" id="ar" style="margin-right:auto">Remover</button>' : ''}<button class="btn ghost" id="ac">Cancelar</button><button class="btn" id="as">Salvar</button></div>`);
   $('#ac', ov).onclick = ov.close;
   const modoHoras = () => $('#at', ov).value === 'atestado' && $('input[name=am]:checked', ov)?.value === 'horas';
@@ -483,7 +484,7 @@ function viewReports() {
     <div class="fl note">Funcionários <span><button class="btn ghost sm" id="rall">todos</button> <button class="btn ghost sm" id="rnone">nenhum</button></span></div>
     <div id="rl" style="display:grid;gap:4px;margin-bottom:12px">${S.employees.map(e => `<label><input type="checkbox" data-e="${e.id}" ${rep.sel.has(e.id) ? 'checked' : ''}> ${esc(e.name)}${e.active ? '' : ' (inativo)'}</label>`).join('')}</div>
     <button class="btn" id="rgo">Gerar relatório</button></div>
-    <div class="card"><h2>Espelho de ponto mensal</h2><p class="sub">Do dia 1 ao último dia do mês, todos os funcionários em um arquivo, uma página para cada. Pode ser emitido antes do mês acabar: vai até hoje e sai marcado como parcial.</p>
+    <div class="card"><h2>Espelho de ponto mensal</h2><p class="sub">Do dia 1 ao último dia do mês, todos os funcionários em um arquivo, uma página para cada, com um resumo em R$ no início. As semanas contam no mês em que terminam. Pode ser emitido antes do mês acabar: vai até hoje e sai marcado como parcial.</p>
     <div class="bar"><label>Mês<input type="month" id="rm" value="${rep.ym}"></label></div>
     <button class="btn red" id="rem">Gerar espelho do mês</button></div></div>`;
   const sync = () => { rep.from = $('#rf').value; rep.to = $('#rt').value; rep.sel = new Set([...document.querySelectorAll('[data-e]')].filter(c => c.checked).map(c => c.dataset.e)); rep.ym = $('#rm').value; };
@@ -507,19 +508,18 @@ async function mirror(ym) {
   const partial = to < last;
   try {
     toast('Verificando os dias…');
-    const punches = await loadPunches(first, to);
+    const punches = await loadPunches(C.inicioDados(first), to);
     // Q-06: inclui o desligado que teve marcação no mês ou cujo desligamento caiu no mês
-    const comMarca = new Set(punches.filter(p => !p.deleted).map(p => p.employeeId));
-    const emps = S.employees.filter(e => e.active || comMarca.has(e.id) || ((S.settings.desligamento[e.id] || '') >= first && (S.settings.desligamento[e.id] || '') <= last));
+    const emps = C.noPeriodo(S.employees, punches, S.settings, first, to);
     if (!emps.length) return toast('Nenhum funcionário para este mês.', true);
     const inc = C.incompleteList(emps, first, to, dataFor(punches), S.settings, today);
     const fa = C.faltaAutoList(emps, first, to, dataFor(punches), S.settings, today);
-    const go = () => showReport({ title: 'Espelho de ponto', from: first, to, emps, partial, preloaded: punches });
+    const go = () => showReport({ title: 'Espelho de ponto', from: first, to, emps, partial, preloaded: punches, comValores: true });
     if (!inc.length && !fa.length) return go();
     const ov = modal(`<h3>Conferência antes do espelho</h3>
       ${inc.length ? `<h4>Pontos incompletos</h4><p class="note">Estes dias não serão contados nos totais. Ajuste agora ou siga mesmo assim (ficam destacados em vermelho).</p>
       <ul>${inc.map(i => `<li><b>${esc(i.name)}</b> está com ponto incompleto dia ${brShort(i.date)} <span class="note">(${esc(i.reason)})</span> <button class="btn ghost sm" data-aj="${i.employeeId}|${i.date}">Ajustar</button></li>`).join('')}</ul>` : ''}
-      ${fa.length ? `<h4>Faltas automáticas</h4><p class="note">Dias úteis sem nenhuma batida: entram como falta (descontam a jornada e o DSR). Se houver justificativa, lance a ausência.</p>
+      ${fa.length ? `<h4>Faltas automáticas</h4><p class="note">Dias úteis sem nenhuma batida: entram como falta (descontam a jornada e, se a semana fechar devendo, o DSR). Se houver justificativa, lance a ausência.</p>
       <ul>${fa.map(i => `<li><b>${esc(i.name)}</b> sem batidas dia ${brShort(i.date)} <button class="btn ghost sm" data-la="${i.employeeId}|${i.date}">Lançar ausência</button></li>`).join('')}</ul>` : ''}
       <div class="ac"><button class="btn ghost" id="ix">Cancelar</button><button class="btn red" id="ig">Prosseguir com o espelho</button></div>`);
     $('#ix', ov).onclick = ov.close;
@@ -537,14 +537,18 @@ async function mirror(ym) {
 }
 const go2 = tab => go(tab);
 
-async function showReport({ title, from, to, emps, partial, preloaded }) {
+async function showReport({ title, from, to, emps, partial, preloaded, comValores = false }) {
   const rv = $('#reportView'); rv.classList.remove('hidden');
-  rv.innerHTML = '<div class="tb"><b>Gerando…</b></div>';
+  rv.innerHTML = '<div class="tb"><b>Gerando…</b></div>'; rv.scrollTop = 0;
   try {
-    const punches = preloaded || await loadPunches(from, to);
+    const punches = preloaded || await loadPunches(C.inicioDados(from), to);
     const data = dataFor(punches), today = nowDate(), issuedAt = Date.now();
     const items = emps.map(emp => ({ emp, ...C.computePeriod(emp.id, from, to, data, S.settings, today) }));
-    const pages = items.map(it => employeePage({ emp: it.emp, from, to, days: it.days, summary: it.summary, settings: S.settings, title, issuedAt, partial, logo: 'img/logo.png' })).join('');
+    // F016 (RN-21): R$ só no espelho mensal. Se os valores não puderem ser lidos, o espelho não sai (DT-12)
+    const logo = 'img/logo.png';
+    if (comValores) { const lista = await lerValores(); for (const it of items) it.valores = V.dinheiro(it, lista[it.emp.id]); }
+    const pages = (comValores ? V.paginaResumo({ items, from, to, issuedAt, partial, logo, title }) : '')
+      + items.map(it => employeePage({ ...it, from, to, settings: S.settings, title, issuedAt, partial, logo, quadro: comValores ? V.quadroValores(it.valores) : '' })).join('');
     rv.innerHTML = `<div class="tb"><button class="btn ghost sm" id="rb" style="background:#fff">← Voltar</button><span class="sp"></span>
       <span class="note" style="color:#fff">Para salvar em PDF, escolha “Salvar como PDF” na janela de impressão.</span>
       <button class="btn sm" id="rc" style="background:#fff;color:#011235">Baixar CSV</button><button class="btn red sm" id="rp">Imprimir / PDF</button></div>${pages}`;
@@ -559,6 +563,64 @@ async function showReport({ title, from, to, emps, partial, preloaded }) {
 }
 
 /* ------------------------------------------------------------ parâmetros */
+/* --------------------------------------------- valor por hora (F016, 3.2.2) */
+/** Lê settings/valores: { id do funcionário: [lançamentos] }. Ainda sem documento = {}; outro erro é repassado. */
+async function lerValores() {
+  try { return JSON.parse((await S.fire.get('settings/valores')).json || '{}'); }
+  catch (e) { if (e.status === 404) return {}; throw new Error('não foi possível ler os valores por hora (' + e.message + ')'); }
+}
+async function cardValores() {
+  const box = $('#vh'); if (!box) return;
+  try {
+    const todos = await lerValores(), hoje = nowDate();
+    if (!box.isConnected) return;
+    box.innerHTML = `<table class="t"><tbody>${S.employees.map(e => {
+      const agora = V.valorEm(todos[e.id], hoje), prox = V.validos(todos[e.id]).find(v => v.desde > hoje);
+      return `<tr><td>${esc(e.name)}${e.active ? '' : ' <span class="note">(desligado)</span>'}</td><td>${agora ? `<b>${V.fmtBRL(agora)}</b>` : '<span class="err">sem valor/hora</span>'}${prox ? ` <span class="note">· ${V.fmtBRL(prox.centavos)} a partir de ${brDate(prox.desde)}</span>` : ''}</td>
+        <td><button class="btn ghost sm" data-vh="${e.id}">Valores</button></td></tr>`;
+    }).join('')}</tbody></table>`;
+    box.querySelectorAll('[data-vh]').forEach(b => b.onclick = () => valoresDialog(S.employees.find(e => e.id === b.dataset.vh), todos[b.dataset.vh] || []));
+  } catch (e) { box.innerHTML = `<p class="err">Erro: ${esc(e.message)}</p>`; }
+}
+function valoresDialog(emp, lista, editar = null) {
+  const ativos = V.validos(lista).reverse(), fora = (lista || []).filter(v => v.retiradoEm);
+  const cur = editar && ativos.find(v => v.id === editar);
+  const ov = modal(`<h3>Valor por hora: ${esc(emp.name)}</h3>
+    ${ativos.length ? `<table class="t"><thead><tr><th>A partir de</th><th>Valor</th><th>Lançado por</th><th></th></tr></thead><tbody>${ativos.map(v => `<tr><td>${brDate(v.desde)}</td><td style="white-space:nowrap"><b>${V.fmtBRL(v.centavos)}</b></td><td class="note">${esc(v.por)}, ${brDateTime(v.em)}</td>
+      <td><button class="btn ghost sm" data-ed="${esc(v.id)}">Corrigir</button> <button class="btn ghost sm" data-rt="${esc(v.id)}">Retirar</button></td></tr>`).join('')}</tbody></table>` : '<p class="note">Nenhum valor lançado.</p>'}
+    <h4>${cur ? 'Corrigir o valor de ' + brDate(cur.desde) : 'Incluir valor'}</h4>
+    <div class="fg"><label>A partir de<input type="date" id="vd" value="${cur ? cur.desde : ''}"></label>
+    <label>Valor por hora (R$)<input id="vv" inputmode="decimal" placeholder="0,00" value="${cur ? (cur.centavos / 100).toFixed(2).replace('.', ',') : ''}"></label></div>
+    <p class="note">${cur ? 'O valor antigo deixa de valer, mas continua guardado.' : 'Para um reajuste, inclua o valor novo com a data em que ele começa. Os dias anteriores continuam com o valor antigo.'}</p>
+    <p class="err" id="ve"></p>
+    ${fora.length ? `<details class="note"><summary>Corrigidos ou retirados (${fora.length})</summary><ul>${fora.map(v => `<li>${V.fmtBRL(v.centavos)} a partir de ${brDate(v.desde)}: retirado por ${esc(v.retiradoPor)}, ${brDateTime(v.retiradoEm)}</li>`).join('')}</ul></details>` : ''}
+    <div class="ac"><button class="btn ghost" id="vx">Fechar</button><button class="btn" id="vs">${cur ? 'Salvar correção' : 'Incluir'}</button></div>`);
+  $('#vx', ov).onclick = ov.close;
+  // Relê antes de gravar e aplica só esta alteração, para não apagar o que outro gestor acabou de lançar (DT-08)
+  const grava = async muda => {
+    const bt = ov.querySelectorAll('button'); bt.forEach(b => { b.disabled = true; });
+    try {
+      const todos = await lerValores();
+      const nova = muda(todos[emp.id] || []);
+      todos[emp.id] = nova;
+      await S.fire.set('settings/valores', { json: JSON.stringify(todos), by: S.admin.name, updatedAt: new Date() });
+      ov.close(); toast('Valor por hora salvo.'); cardValores(); valoresDialog(emp, nova);
+    } catch (e) { $('#ve', ov).textContent = e.message; bt.forEach(b => { b.disabled = false; }); }
+  };
+  const quem = () => ({ por: S.admin.name, em: Date.now() });
+  $('#vs', ov).onclick = () => {
+    let novo;
+    try { novo = { id: uuid(), desde: $('#vd', ov).value, centavos: V.lerValor($('#vv', ov).value), ...quem() }; }
+    catch (e) { $('#ve', ov).textContent = e.message; return; }
+    grava(l => cur ? V.corrigirValor(l, cur.id, novo) : V.incluirValor(l, novo));
+  };
+  ov.querySelectorAll('[data-ed]').forEach(b => b.onclick = () => { ov.close(); valoresDialog(emp, lista, b.dataset.ed); });
+  ov.querySelectorAll('[data-rt]').forEach(b => b.onclick = () => {
+    if (b.dataset.ok) return grava(l => V.retirarValor(l, b.dataset.rt, quem()));
+    b.dataset.ok = '1'; b.textContent = 'Confirmar retirada'; b.classList.replace('ghost', 'red');
+  });
+}
+
 function viewParams() {
   const s = S.settings;
   const jr = [1, 2, 3, 4, 5, 6, 0].map(wd => {
@@ -570,7 +632,7 @@ function viewParams() {
   }).join('');
   $('#main').innerHTML = `<div class="card"><h2>Jornada (igual para todos)</h2><p class="sub">Marque os dias de trabalho. Dias desmarcados (fim de semana) contam tudo como hora extra. Segundo período em branco = jornada contínua.</p>
     <div class="jr note"><span></span><span>Entrada</span><span>Saída</span><span>Entrada</span><span>Saída</span></div>${jr}</div>
-    <div class="card"><h2>Tolerâncias e arredondamento</h2><p class="sub">Cada mês é calculado separadamente (sem banco de horas).</p><div class="fg">
+    <div class="card"><h2>Tolerâncias e arredondamento</h2><p class="sub">As tolerâncias valem por dia. Depois, as horas são acertadas por semana, de segunda a domingo: só o que sobra vira extra ou desconto. Nada passa de uma semana para outra.</p><div class="fg">
     <label>Tolerância de atraso por marcação (min)<input type="number" min="0" id="pa" value="${s.tolAtrasoMarca}"></label>
     <label>Tolerância de atraso por dia (min): abaixo disso não desconta<input type="number" min="0" id="pd" value="${s.tolAtrasoDia}"></label>
     <label>Tolerância para começar a contar hora extra (min)<input type="number" min="0" id="pe" value="${s.tolExtraDia}"></label>
@@ -581,13 +643,14 @@ function viewParams() {
     <label>Dia útil (%)<input type="number" min="0" id="a1" value="${s.adicional.diaUtil}"></label>
     <label>Sábado (%)<input type="number" min="0" id="a2" value="${s.adicional.sabado}"></label>
     <label>Domingo e feriado (%)<input type="number" min="0" id="a3" value="${s.adicional.domingoFeriado}"></label></div></div>
-    <div class="card"><h2>Falta automática</h2><p class="sub">Dia útil que já passou, sem nenhuma batida e sem ausência lançada, vira “Falta (automática)”: desconta a jornada e o DSR. Para desfazer, lance atestado, folga ou abono em “Ausências”. Em branco = desligada.</p>
+    <div class="card"><h2>Falta automática</h2><p class="sub">Dia útil que já passou, sem nenhuma batida e sem ausência lançada, vira “Falta (automática)”: desconta a jornada e, se a semana fechar devendo, o DSR. Para desfazer, lance atestado, folga ou abono em “Ausências”. Em branco = desligada.</p>
     <div class="fg"><label>Falta automática a partir de<input type="date" id="fa" value="${esc(s.faltaAutoDesde || '')}"></label></div>
     <p class="note">Data de admissão (opcional): antes dela, o funcionário não ganha falta automática. Fica guardada só no painel.</p>
     <div class="fg">${S.employees.filter(e => e.active).map(e => `<label>${esc(e.name)}<input type="date" class="adm" data-e="${e.id}" value="${esc(s.admissao?.[e.id] || '')}"></label>`).join('')}</div>
     <p class="note">Reativado no relógio: os dias sem batida entre o desligamento e a reativação ficam em branco no espelho.</p>
     ${S.employees.some(e => !e.active) ? `<p class="note">Data do desligamento (último dia do vínculo) de quem foi desligado no relógio: até essa data vale a falta automática; depois dela os dias ficam em branco no espelho. Sem a data, todos os dias sem batida ficam em branco.</p>
     <div class="fg">${S.employees.filter(e => !e.active).map(e => `<label>${esc(e.name)} (desligado)<input type="date" class="dsl" data-e="${e.id}" value="${esc(s.desligamento?.[e.id] || '')}"></label>`).join('')}</div>` : ''}</div>
+    <div class="card"><h2>Valor por hora</h2><p class="sub">Usado só no espelho mensal do painel, para mostrar os valores em R$. Só os gestores veem; o relógio não recebe estes valores. Cada alteração é salva na hora, sem precisar de “Salvar parâmetros”.</p><div id="vh">Carregando…</div></div>
     <div class="card"><h2>Termo LGPD</h2><p class="sub">Dia em que cada funcionário assinou o termo de consentimento. É registrado no relógio: no cadastro, na reativação ou em Funcionários → nome → “Data do termo LGPD”.</p>
     <table class="t"><tbody>${S.employees.map(e => `<tr><td>${esc(e.name)}${e.active ? '' : ' <span class="note">(desligado)</span>'}</td><td>${e.termoEm ? 'assinado em ' + brDate(e.termoEm) : '<span class="note">sem data</span>'}${e.reativadoEm ? ` <span class="note">· reativado em ${brDate(e.reativadoEm)}</span>` : ''}</td></tr>`).join('')}</tbody></table></div>
     <div class="card"><h2>Modo de testes</h2><p class="sub">Enquanto ligado, aparece o botão “Reportar problema” no painel e na área do administrador do relógio (o relógio recebe em até 1 minuto). Desligue quando o sistema entrar em uso real.</p>
@@ -595,6 +658,7 @@ function viewParams() {
     <label>WhatsApp para receber os problemas (com DDD)<input id="wz" inputmode="tel" placeholder="(54) 99999-9999" value="${esc(S.whatsapp)}"></label></div>
     <p class="note">O número fica guardado só na nuvem, visível apenas para os gestores.</p></div>
     <button class="btn" id="sv">Salvar parâmetros</button> <span class="note">Vale para todos os relatórios, inclusive de meses passados.</span>`;
+  cardValores();
   $('#sv').onclick = async () => {
     const jornada = {};
     document.querySelectorAll('.jr[data-wd]').forEach(row => {

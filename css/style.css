@@ -82,7 +82,7 @@ table.t tr:nth-child(even) td{background:var(--gray)}
 .rp-line{height:3px;background:var(--red);margin:8px 0 10px}
 .rp-info{display:flex;gap:12px;margin-bottom:10px}
 .rp-page .box{border:1px solid var(--line);border-radius:8px;padding:8px 12px}
-.rp-page .box.f{flex:1}.rp-page .box.rules{width:260px}
+.rp-page .box.f{flex:1}.rp-page .box.rules{width:440px}.rp-page .box.rules .rl{columns:2;column-gap:14px;font-size:10px}
 .rp-page .lb{font-size:10.5px;color:var(--mut)}.nm{font-size:15px;font-weight:700}.rl{font-size:11px;line-height:1.4;margin-top:2px}
 table.rp-t{width:100%;border-collapse:collapse;font-size:11px}
 .rp-t th{background:var(--navy);color:#fff;font-size:10px;padding:5px 3px;text-align:center}
@@ -114,8 +114,16 @@ table.rp-t{width:100%;border-collapse:collapse;font-size:11px}
   #reportView{position:static;background:#fff;overflow:visible}
   .rp-page{box-shadow:none;margin:0;padding:0;width:auto;page-break-after:always;break-after:page}
   .rp-page:last-child{page-break-after:auto;break-after:auto}
-  .rp-t td{height:18px;font-size:10px}
+  .rp-t td{height:15.5px;font-size:9.5px;line-height:1.15}
+  .rp-t td.o{font-size:9px}.rp-t th{padding:3px}
+  .rp-t .pill{padding:0 6px;font-size:9px}
+  .rp-head img{width:115px}.rp-line{margin:5px 0 7px}.rp-info{margin-bottom:7px}
+  .rp-page .box{padding:5px 10px}.rp-leg{margin-top:5px}
+  .rp-tot{margin-top:7px}.rp-tot .vl{font-size:17px;margin-top:1px}.rp-tot .lb{font-size:9.5px}
+  .rp-rs{margin-top:7px;padding:5px 10px}.rp-rs .rs{margin-top:1px}.rp-warn{margin-top:5px;font-size:10px}
   .rp-t tr{page-break-inside:avoid}
+  .rp-t tr.wk td{height:15px}
+  .rp-resumo .rp-t td{height:26px;font-size:11.5px}
   *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 }
 /* F005: versão, novidades e Reportar problema */
@@ -127,3 +135,19 @@ header.top .rep{background:var(--red);color:#fff;border:1px solid #fff;border-ra
 /* avisos (feature 010) */
 .tag.warn{background:#FFF4CC;color:#7A5A00;border:1px solid #E5B800}
 b.warn,.rp-warn.warn{color:#7A5A00;background:#FFF4CC;font-weight:700;padding:0 3px;border-radius:3px}
+
+/* compensação semanal e valores (feature 016) */
+.rp-t tbody tr.wk td{background:#E3E7F1!important;font-weight:700;border-bottom:2px solid #fff}
+.rp-t tbody tr.wk td.o{font-weight:600}
+.rp-t tbody tr.wk.ab td{background:#fff!important;border-top:1px dashed var(--mut);border-bottom:1px dashed var(--mut)}
+.rp-t tr.ant td{color:var(--mut)}
+.rp-warn.mutw{color:var(--mut);font-weight:600}
+.rp-rs{margin-top:10px;border:1px solid var(--navy);border-radius:8px;padding:8px 12px}
+.rp-rs .rs{display:flex;gap:10px;margin-top:4px}.rp-rs .rs>div{flex:1}
+.rp-rs .rs span{display:block}.rp-rs .rs b{font-size:16px;white-space:nowrap}
+.rp-rs .rs .sal b{font-size:19px}
+.rp-rs.sem{border-color:var(--red);font-size:11px;color:var(--red)}
+.rp-resumo .rp-t{font-size:12px}.rp-resumo .rp-t td{height:28px}
+.rp-resumo .rp-t td.r{text-align:right;padding-right:8px;white-space:nowrap}
+.rp-resumo .rp-t small{font-weight:600;display:block}
+.rp-resumo tfoot td{background:var(--navy)!important;color:#fff;font-weight:800}

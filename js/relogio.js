@@ -5,7 +5,7 @@ import { employeePage, csvReport, brDateTime } from './report.js';
 
 /**
  * input: { punches, employees, ids, absences, holidays, settings, from, to, issuedAt, dataDe, now }
- *  - punches: marcações do relógio (de from−6 dias até to), formato do painel (ts, workDay, employeeId, manual, edited, deleted)
+ *  - punches: marcações do relógio (de calc.js inicioDados(from) até to), formato do painel (ts, workDay, employeeId, manual, edited, deleted)
  *  - employees: [{ id, name, active, reativadoEm }]; ids: funcionários escolhidos (vazio/nulo = todos)
  *  - settings: cópia dos Parâmetros (settings/calc) ou nulo (usa os padrões)
  *  - dataDe: quando o relógio baixou ausências, feriados e Parâmetros (ms) ou nulo
@@ -32,7 +32,7 @@ export function espelhoRelogio(input) {
   const nota = (input.dataDe ? `Dados de ${brDateTime(input.dataDe)} (relógio)` : 'Sem dados da nuvem: ausências e feriados locais não incluídos')
     + (input.settings ? '' : ' · Parâmetros padrão: o painel ainda não enviou a cópia');
   const html = items.map(it => employeePage({
-    emp: it.emp, from, to, days: it.days, summary: it.summary, settings: S, title: 'Relatório de ponto',
+    ...it, from, to, settings: S, title: 'Relatório de ponto',
     issuedAt: input.issuedAt ?? now, partial: false, logo: 'painel/img/logo.png', nota,
   })).join('');
   return { emps: emps.map(e => e.id), conferencia, html, csv: csvReport(items, S) };
@@ -42,7 +42,5 @@ export function espelhoRelogio(input) {
 export function escolhidos(employees, ids, punches, settings, from, to) {
   const sorted = [...employees].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
   if (ids && ids.length) return sorted.filter(e => ids.includes(e.id));
-  const S = C.mergeSettings(settings);
-  const comMarca = new Set(punches.filter(p => !p.deleted && p.workDay >= from && p.workDay <= to).map(p => p.employeeId));
-  return sorted.filter(e => e.active || comMarca.has(e.id) || ((S.desligamento[e.id] || '') >= from && (S.desligamento[e.id] || '') <= to));
+  return C.noPeriodo(sorted, punches, settings, from, to);
 }

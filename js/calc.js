@@ -78,6 +78,10 @@ export function addDays(dateStr, n) {
   return `${dt.getUTCFullYear()}-${pad(dt.getUTCMonth() + 1)}-${pad(dt.getUTCDate())}`;
 }
 export const weekday = dateStr => { const [y, m, d] = dateStr.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d)).getUTCDay(); };
+/** Segunda-feira da semana (segunda a domingo) que contém a data. */
+export const segunda = date => addDays(date, -((weekday(date) + 6) % 7));
+/** Feature 016 (DT-06): o cálculo olha a semana anterior à do início (DSR do primeiro domingo); carregar as marcações desde aqui. */
+export const inicioDados = from => addDays(segunda(from), -7);
 export function daysBetween(from, to) {
   const out = []; for (let d = from; d <= to; d = addDays(d, 1)) out.push(d); return out;
 }
@@ -193,7 +197,7 @@ export function computeDay(date, punches, absence, holiday, settings, today, opt
   if (ah) {
     const abona = !!absence.abona, dsr = !abona && !!absence.dsr;
     abono = abona && workingDay && !holiday ? abonoMin(blocks, absence.from, absence.to, marks) : 0;
-    res.atestado = { from: absence.from, to: absence.to, abona, dsr, abonado: abono };
+    res.atestado = { from: absence.from, to: absence.to, abona, dsr, abonado: abono, descontado: 0 };
     res.pill = `Atestado ${absence.from}–${absence.to}`;
     res.absenceLabel = `${res.pill} (${abona ? 'abonado' : dsr ? 'descontado + DSR' : 'descontado'})`;
   }
@@ -232,7 +236,12 @@ export function computeDay(date, punches, absence, holiday, settings, today, opt
     res.status = 'incompleto'; res.incomplete = true; res.reason = 'sem nenhuma marcação'; return res;
   }
   if (res.status !== 'falta') res.status = holiday ? 'feriado' : (abType ? 'abonada' : 'ok');
-  return finish(res, S, wd, !!holiday);
+  finish(res, S, wd, !!holiday);
+  // feature 016 (DT-05): quanto do desconto do dia vem do atestado sem abono (motivo justificado)
+  if (ah && !res.atestado.abona && workingDay && !holiday) {
+    res.atestado.descontado = Math.min(res.discount, abonoMin(blocks, absence.from, absence.to, marks));
+  }
+  return res;
 }
 
 function finish(res, S, wd, isHoliday) {
@@ -254,29 +263,64 @@ function finish(res, S, wd, isHoliday) {
   return res;
 }
 
-export function summarize(days, S) {
-  S = mergeSettings(S);
-  let extra = 0, discount = 0, weighted = 0, worked = 0, incompletos = 0, faltas = 0, abonadas = 0;
-  for (const d of days) {
-    extra += d.extra; discount += d.discount; worked += d.worked;
-    weighted += d.extra * (1 + (d.extraPct || 0) / 100);
-    if (d.incomplete) incompletos++;
-    if (d.status === 'falta') faltas++;
-    if (d.status === 'abonada') abonadas++;
+/**
+ * Feature 016 (RN-01 a RN-08): acerto de uma semana (dias de segunda a domingo, já calculados).
+ * Extras e dívidas se compensam; só o que sobra conta. As dívidas consomem primeiro as extras de menor
+ * percentual (empate: as mais antigas) e são quitadas da mais antiga para a mais nova.
+ */
+export function acertaSemana(days) {
+  const extras = days.filter(d => d.net > 0).map(d => ({ date: d.date, min: d.net, pct: d.extraPct || 0 }))
+    .sort((a, b) => a.pct - b.pct || a.date.localeCompare(b.date));
+  const dividas = days.filter(d => d.net < 0).map(d => ({ date: d.date, min: -d.net }))
+    .sort((a, b) => a.date.localeCompare(b.date));
+  const soma = l => l.reduce((a, x) => a + x.min, 0);
+  const saldo = soma(extras) - soma(dividas);
+  const compensado = Math.min(soma(extras), soma(dividas));
+  for (const l of [extras, dividas]) {
+    let falta = compensado;
+    for (const x of l) { const usa = Math.min(x.min, falta); x.min -= usa; falta -= usa; }
   }
-  return { extra, discount, total: extra - discount, worked, weightedExtra: Math.round(weighted),
-    adicionalAtivo: S.adicional.ativo, incompletos, faltas, abonadas };
+  const desconto = soma(dividas);
+  // RN-07/RN-08: semana devedora perde o DSR, salvo se a dívida couber nas horas de atestado sem a opção do DSR
+  const comDSR = days.some(d => d.atestado && d.atestado.dsr && d.discount > 0);
+  const justificado = days.reduce((a, d) => a + (d.atestado && !d.atestado.dsr ? d.atestado.descontado : 0), 0);
+  return {
+    saldo, compensado, extra: soma(extras), desconto,
+    extras: extras.filter(x => x.min > 0), dividas: dividas.filter(x => x.min > 0),
+    perdeDSR: desconto > 0 && (comDSR || desconto > justificado),
+    worked: days.reduce((a, d) => a + d.worked, 0), incompletos: days.filter(d => d.incomplete).length,
+  };
+}
+
+/** Totais do período: semanas fechadas + DSR perdido (feature 016, DT-07). `days` só serve para as contagens. */
+export function summarize(days, S, weeks = [], dsrs = []) {
+  S = mergeSettings(S);
+  const fechadas = weeks.filter(w => !w.aberta);
+  const soma = (l, f) => l.reduce((a, x) => a + f(x), 0);
+  const extra = soma(fechadas, w => w.extra), dsr = soma(dsrs, d => d.min);
+  const discount = soma(fechadas, w => w.desconto) + dsr;
+  return {
+    extra, discount, dsr, total: extra - discount, compensado: soma(fechadas, w => w.compensado),
+    worked: soma(days, d => d.worked),
+    weightedExtra: Math.round(soma(fechadas, w => soma(w.extras, x => x.min * (1 + x.pct / 100)))),
+    adicionalAtivo: S.adicional.ativo, semanasAbertas: weeks.length - fechadas.length,
+    incompletos: days.filter(d => d.incomplete).length,
+    faltas: days.filter(d => d.status === 'falta').length, abonadas: days.filter(d => d.status === 'abonada').length,
+  };
 }
 
 /**
  * Período completo de um funcionário.
  * data: {punches:[{employeeId, workDay, ts, deleted}], absences:[{employeeId,date,type}], holidays:[{date,name}]}
+ *   As marcações precisam vir desde inicioDados(from); sem elas, a semana anterior pareceria falta.
+ * Devolve (feature 016): days = dias do período; anteriores = dias antes de `from` que são da primeira semana;
+ *   weeks = semanas que fecham no período ou estão em aberto; dsrs = DSR perdidos nos domingos do período.
  */
 export function computePeriod(employeeId, from, to, data, settings, today) {
   const S = mergeSettings(settings);
-  const years = new Set(daysBetween(from, to).map(d => Number(d.slice(0, 4))));
-  const hmap = holidayMap(years, data.holidays || []);
-  // calcula também os 6 dias antes de `from`: o DSR do primeiro domingo olha a semana anterior (feature 010)
+  const ini = inicioDados(from);
+  const datas = daysBetween(ini, to);
+  const hmap = holidayMap(new Set(datas.map(d => Number(d.slice(0, 4)))), data.holidays || []);
   const desligado = (data.inativos || []).includes(employeeId);
   // feature 013 (D3): data da reativação feita no relógio (employees.reativadoEm)
   const reativadoEm = (data.reativados || {})[employeeId] || '';
@@ -284,38 +328,55 @@ export function computePeriod(employeeId, from, to, data, settings, today) {
     inicioFalta: inicioFalta(employeeId, S, data), desligado, reativadoEm,
     desligadoEm: desligado || reativadoEm ? S.desligamento[employeeId] || '' : '',
   };
-  const all = daysBetween(addDays(from, -6), to).map(date => {
+  const all = datas.map(date => {
     const ps = (data.punches || []).filter(p => p.employeeId === employeeId && p.workDay === date && !p.deleted);
     const ab = (data.absences || []).find(a => a.employeeId === employeeId && a.date === date) || null;
     return computeDay(date, ps, ab, hmap[date] || null, S, today, opts);
   });
-  aplicaDSR(all, S);
+  const semanas = [];
+  for (let seg = ini; seg <= to; seg = addDays(seg, 7)) {
+    const ate = addDays(seg, 6);
+    // RN-13: a última semana do desligado fecha no dia do desligamento (se não voltou na mesma semana)
+    const dm = opts.desligadoEm;
+    const saiu = dm >= seg && dm < ate && !(!desligado && reativadoEm > dm && reativadoEm <= ate);
+    const fechaEm = saiu ? dm : ate;
+    const days = all.filter(d => d.date >= seg && d.date <= ate);
+    semanas.push({ de: seg, ate, fechaEm, aberta: fechaEm > to || (!!today && fechaEm >= today), ...acertaSemana(days) });
+  }
+  const dsrs = perdasDSR(all, semanas, S).filter(x => x.date >= from);
+  const weeks = semanas.filter(w => w.fechaEm >= from);
   const days = all.filter(d => d.date >= from);
-  return { days, summary: summarize(days, S) };
+  const anteriores = all.filter(d => d.date < from && weeks.length && d.date >= weeks[0].de);
+  return { days, anteriores, weeks, dsrs, summary: summarize([...anteriores, ...days], S, weeks, dsrs) };
 }
 
 /**
- * DSR (features 009 e 010): no domingo seguinte à semana (seg a sáb), no máximo um por semana,
- * se na semana houve falta sem batidas ou atestado por horas "descontar DSR" que descontou horas.
+ * DSR (feature 016, RN-07 a RN-10; Decreto 10.854/2021, art. 158 § 4º): a semana que fecha devendo perde o DSR do
+ * domingo da semana seguinte. Marca day.dsr nesse domingo, sem mexer no saldo do dia: o DSR não é compensável.
  */
-export function aplicaDSR(days, settings) {
-  const min = dsrMin(settings);
-  if (!min) return days;
-  const byDate = Object.fromEntries(days.map(d => [d.date, d]));
-  for (const d of days) {
-    if (d.weekday !== 0 || d.status === 'futuro' || d.status === 'desligado') continue;
-    for (let k = 6; k >= 1; k--) {
-      const x = byDate[addDays(d.date, -k)];
-      if (!x) continue;
-      const motivo = x.status === 'falta' && x.marks.length === 0 ? 'falta'
-        : x.atestado && x.atestado.dsr && !x.atestado.abona && x.discount > 0 ? 'atestado' : null;
-      if (!motivo) continue;
-      d.dsr = { min, from: x.date, motivo };
-      d.discount += min; d.net -= min;
-      break;
-    }
+function perdasDSR(days, semanas, settings) {
+  const min = dsrMin(settings), out = [];
+  if (!min) return out;
+  for (const w of semanas) {
+    if (w.aberta || !w.perdeDSR || w.fechaEm < w.ate) continue; // desligado: não há DSR depois da saída
+    const dom = days.find(d => d.date === addDays(w.ate, 7));
+    if (!dom || dom.status === 'futuro' || dom.status === 'desligado') continue;
+    dom.dsr = { min, de: w.de, ate: w.ate };
+    out.push({ date: dom.date, ...dom.dsr });
   }
-  return days;
+  return out;
+}
+
+/** Quem entra no espelho de "todos": ativos e desligados com batida (ou desligamento) no período ou na 1ª semana dele (Q-06). */
+export function noPeriodo(employees, punches, settings, from, to) {
+  const S = mergeSettings(settings), seg = segunda(from);
+  return employees.filter(e => {
+    if (e.active) return true;
+    const dm = S.desligamento[e.id] || '';
+    if (dm >= from && dm <= to) return true;
+    const ini = dm && dm < from ? from : seg;
+    return (punches || []).some(p => p.employeeId === e.id && !p.deleted && p.workDay >= ini && p.workDay <= to);
+  });
 }
 
 // Início da falta automática do funcionário (feature 011): a data mais recente entre Parâmetros e a admissão
@@ -331,7 +392,7 @@ export function faltaAutoList(employees, from, to, data, settings, today) {
   const out = [];
   for (const e of employees) {
     const r = computePeriod(e.id, from, to, data, settings, today);
-    for (const d of r.days) if (d.faltaAuto) out.push({ employeeId: e.id, name: e.name, date: d.date });
+    for (const d of [...r.anteriores, ...r.days]) if (d.faltaAuto) out.push({ employeeId: e.id, name: e.name, date: d.date });
   }
   return out;
 }
@@ -340,7 +401,7 @@ export function incompleteList(employees, from, to, data, settings, today) {
   const out = [];
   for (const e of employees) {
     const r = computePeriod(e.id, from, to, data, settings, today);
-    for (const d of r.days) if (d.incomplete) out.push({ employeeId: e.id, name: e.name, date: d.date, reason: d.reason });
+    for (const d of [...r.anteriores, ...r.days]) if (d.incomplete) out.push({ employeeId: e.id, name: e.name, date: d.date, reason: d.reason });
   }
   return out;
 }

@@ -1,6 +1,27 @@
 [
   {
     "data": "2026-12-24",
+    "titulo": "Horas acertadas por semana e nova regra do DSR",
+    "itens": [
+      "As horas passam a ser acertadas por semana, de segunda a domingo. Quem sai mais cedo num dia e compensa em outro da mesma semana fica zerado: sem desconto e sem extra. Só o que sobra vira extra ou desconto. Sábado, domingo e feriado também compensam.",
+      "Semana que fecha devendo horas perde o DSR (7:00) do domingo da semana seguinte, mesmo que falte pouco. Horas de atestado só tiram o DSR se a opção \"Descontar também o DSR\" estiver marcada.",
+      "A semana conta inteira no mês em que termina. O espelho mostra os dias do mês anterior que fazem parte da primeira semana, e a semana que ainda não terminou aparece como \"Semana em aberto\", fora dos totais.",
+      "No espelho, cada semana tem uma linha com o saldo, o que foi compensado e o que virou extra ou desconto. Vale igual no painel e no relógio, também para meses passados."
+    ]
+  },
+  {
+    "data": "2026-12-24",
+    "titulo": "Painel: valor por hora e valores em R$ no espelho",
+    "onde": "painel",
+    "itens": [
+      "Em Parâmetros → Valor por hora, cadastre o valor de cada funcionário com a data de início. Um reajuste não muda os espelhos dos dias anteriores.",
+      "O espelho mensal mostra extras, descontos, DSR e saldo em R$ e começa com uma página de resumo, com todos os funcionários e o total geral. Quem está sem valor/hora aparece com aviso e fica fora do total.",
+      "O \"Relatório simples\" e o relógio não mostram valores em R$. Só os gestores veem o valor por hora.",
+      "Corrigido: um relatório que começava no meio da semana podia descontar um DSR indevido no primeiro domingo."
+    ]
+  },
+  {
+    "data": "2026-12-24",
     "titulo": "Relógio: registro automático, sem tocar na tela",
     "itens": [
       "O ponto é registrado sozinho: pare na frente do relógio e olhe para a câmera por 2 segundos. O nome aparece com um círculo enchendo, e a voz avisa \"Entrada registrada\" ou \"Saída registrada\". Não existe mais o botão Confirmar.",
