@@ -1,6 +1,15 @@
 [
   {
     "data": "2026-12-24",
+    "titulo": "Relógio: voz nova",
+    "itens": [
+      "O relógio fala com uma voz gravada, que funciona sem internet: \"Entrada registrada\", \"Saída registrada\", \"Corrigido para entrada\" e \"Corrigido para saída\".",
+      "Quem fica 3 segundos na frente sem ser reconhecido também ouve \"Não reconhecido, tente de novo\". A fala toca uma vez e só repete depois que a pessoa sair da câmera.",
+      "No administrador, em Ajustes do relógio, \"Testar voz\" toca as cinco falas, uma depois da outra."
+    ]
+  },
+  {
+    "data": "2026-12-24",
     "titulo": "Horas acertadas por semana e nova regra do DSR",
     "itens": [
       "As horas passam a ser acertadas por semana, de segunda a domingo. Quem sai mais cedo num dia e compensa em outro da mesma semana fica zerado: sem desconto e sem extra. Só o que sobra vira extra ou desconto. Sábado, domingo e feriado também compensam.",
