@@ -74,7 +74,7 @@ function rowFor(day, nPairs) {
 }
 
 /** Uma página (um funcionário). */
-export function employeePage({ emp, from, to, days, summary, settings, title, issuedAt, partial, logo }) {
+export function employeePage({ emp, from, to, days, summary, settings, title, issuedAt, partial, logo, nota }) {
   const S = mergeSettings(settings);
   const shown = days.filter(d => d.status !== 'futuro');
   const maxMarks = Math.max(4, ...shown.map(d => d.marks.length));
@@ -91,7 +91,7 @@ export function employeePage({ emp, from, to, days, summary, settings, title, is
   return `<section class="rp-page">
     <div class="rp-head"><img src="${logo}" alt="Mecânica Silveira"><div class="rt"><div class="t1">${esc(title)}</div>
       <div class="t2">Período: ${brDate(from)} a ${brDate(to)}</div>
-      <div class="t3">Emitido em ${esc(brDateTime(issuedAt))}</div></div></div>
+      <div class="t3">Emitido em ${esc(brDateTime(issuedAt))}</div>${nota ? `<div class="t3">${esc(nota)}</div>` : ''}</div></div>
     <div class="rp-line"></div>
     <div class="rp-info"><div class="box f"><div class="lb">Funcionário</div><div class="nm">${esc(emp.name)}${emp.active === false ? ' <small>(desligado)</small>' : ''}</div>
       <div class="lb">Jornada: ${esc(jornadaText(S))}</div></div>

@@ -25,6 +25,15 @@ export const DEFAULT_SETTINGS = {
   desligamento: {}, // feature 012: id do funcionário desligado → 'AAAA-MM-DD' (último dia do vínculo, só no painel)
 };
 
+/**
+ * F014 (RN-04): cópia dos Parâmetros que o relógio pode ler (settings/calc).
+ * Lista branca: só as chaves de DEFAULT_SETTINGS; qualquer outra (ex.: valor/hora da 3.2.2) fica de fora.
+ */
+export function calcCopy(s) {
+  const m = mergeSettings(s);
+  return Object.fromEntries(Object.keys(DEFAULT_SETTINGS).map(k => [k, m[k]]));
+}
+
 export function mergeSettings(s) {
   const d = DEFAULT_SETTINGS;
   s = s || {};

@@ -1,5 +1,16 @@
 [
   {
+    "data": "2026-12-20",
+    "titulo": "Relógio: espelho com horas, igual ao do painel",
+    "itens": [
+      "No relógio, em Registros, o botão \"Espelho com horas\" gera o relatório com horas trabalhadas, extras, descontos, faltas, atestados, feriados e DSR, com o mesmo cálculo e o mesmo desenho do painel. O relatório antigo (só as marcações) continua igual.",
+      "Antes de gerar, ele lista os dias com ponto incompleto e as faltas automáticas, com \"Prosseguir\" ou \"Cancelar\".",
+      "Funciona sem internet: usa as ausências, os feriados e os Parâmetros da última sincronização e mostra no relatório \"Dados de ...\".",
+      "PDF pela impressão do Android (\"Salvar como PDF\") e CSV para o Excel. O relógio nunca mostra valores em R$.",
+      "O painel passa a guardar uma cópia dos Parâmetros de cálculo para o relógio, sem o WhatsApp e sem valores."
+    ]
+  },
+  {
     "data": "2026-12-14",
     "titulo": "Relógio: corrigir nome, reativar e data do termo",
     "itens": [

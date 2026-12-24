@@ -66,6 +66,8 @@ async function boot() {
   await reloadBase();
   shell();
 }
+// F014: o relógio lê só esta cópia (settings/calc), nunca settings/main
+const gravaCopiaCalc = settings => S.fire.set('settings/calc', { json: JSON.stringify(C.calcCopy(settings)), by: S.admin.name, updatedAt: new Date() });
 async function reloadBase() {
   const f = S.fire;
   const [emps, abs, hol] = await Promise.all([f.list('employees'), f.list('absences'), f.list('holidays')]);
@@ -73,6 +75,9 @@ async function reloadBase() {
   S.absences = abs; S.holidays = hol;
   try { const st = await f.get('settings/main'); S.settings = C.mergeSettings(JSON.parse(st.json)); S.whatsapp = st.whatsapp || ''; } catch { S.settings = C.mergeSettings(); }
   // Modo de testes: documento separado, que o relógio também lê. Sem documento = ligado.
+  // F014 (RN-04): cópia dos Parâmetros de cálculo para o relógio (sem WhatsApp e sem valores)
+  try { const cc = await f.get('settings/calc'); if (cc.json !== JSON.stringify(C.calcCopy(S.settings))) await gravaCopiaCalc(S.settings); }
+  catch (e) { if (e.status === 404) { try { await gravaCopiaCalc(S.settings); } catch { /* tenta de novo na próxima entrada */ } } }
   try { const ck = await f.get('settings/clock'); S.testMode = ck.testMode !== false; } catch { S.testMode = true; }
   // F008 (RN-09): sem Modo de testes, a aba aparece só se houver falha automática não enviada
   if (!S.testMode) {
@@ -619,6 +624,7 @@ function viewParams() {
     try {
       await S.fire.set('settings/main', { json: JSON.stringify(ns), whatsapp, by: S.admin.name, updatedAt: new Date() });
       await S.fire.set('settings/clock', { testMode, by: S.admin.name, updatedAt: new Date() });
+      await gravaCopiaCalc(ns);
       const changed = testMode !== S.testMode;
       S.settings = C.mergeSettings(ns); S.whatsapp = whatsapp; S.testMode = testMode; toast('Parâmetros salvos.');
       if (changed) shell();
