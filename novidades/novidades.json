@@ -1,5 +1,15 @@
 [
   {
+    "data": "2026-12-24",
+    "titulo": "Relógio: registro automático, sem tocar na tela",
+    "itens": [
+      "O ponto é registrado sozinho: pare na frente do relógio e olhe para a câmera por 2 segundos. O nome aparece com um círculo enchendo, e a voz avisa \"Entrada registrada\" ou \"Saída registrada\". Não existe mais o botão Confirmar.",
+      "Saiu o tipo errado? Por 5 segundos aparece \"Era saída? Toque para trocar\" (ou \"Era entrada?\"). Depois disso, peça a correção ao gestor.",
+      "Quem só passa na frente não é registrado. Para registrar de novo, é preciso sair da câmera e esperar o tempo de bloqueio (1 minuto, se não foi alterado).",
+      "Com a senha, o administrador ou as novidades abertos, nada é registrado. Ao fechar, o relógio pede para se afastar antes de voltar a registrar."
+    ]
+  },
+  {
     "data": "2026-12-20",
     "titulo": "Relógio: espelho com horas, igual ao do painel",
     "itens": [

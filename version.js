@@ -1,1 +1,1 @@
-window.PONTO_VERSION = '3.0.115';
+window.PONTO_VERSION = '3.0.124';
