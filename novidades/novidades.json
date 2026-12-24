@@ -11,6 +11,15 @@
   },
   {
     "data": "2026-12-24",
+    "titulo": "Painel: aviso de valor por hora que começa depois",
+    "onde": "painel",
+    "itens": [
+      "Quando a pessoa tem valor por hora, mas ele começa depois de um dia com horas a acertar, o resumo e o espelho dizem \"valor só a partir de\" e a data, em vez de \"sem valor/hora\".",
+      "Em Parâmetros → Valor por hora, um aviso mostra os dias do espelho do mês que ficam sem valor por causa da data de início. A primeira semana pode começar no mês anterior: para o espelho de dezembro, use 30/11/2026 ou antes."
+    ]
+  },
+  {
+    "data": "2026-12-24",
     "titulo": "Painel: valor por hora e valores em R$ no espelho",
     "onde": "painel",
     "itens": [

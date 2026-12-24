@@ -592,10 +592,18 @@ function valoresDialog(emp, lista, editar = null) {
     <div class="fg"><label>A partir de<input type="date" id="vd" value="${cur ? cur.desde : ''}"></label>
     <label>Valor por hora (R$)<input id="vv" inputmode="decimal" placeholder="0,00" value="${cur ? (cur.centavos / 100).toFixed(2).replace('.', ',') : ''}"></label></div>
     <p class="note">${cur ? 'O valor antigo deixa de valer, mas continua guardado.' : 'Para um reajuste, inclua o valor novo com a data em que ele começa. Os dias anteriores continuam com o valor antigo.'}</p>
+    <p id="va"></p>
     <p class="err" id="ve"></p>
     ${fora.length ? `<details class="note"><summary>Corrigidos ou retirados (${fora.length})</summary><ul>${fora.map(v => `<li>${V.fmtBRL(v.centavos)} a partir de ${brDate(v.desde)}: retirado por ${esc(v.retiradoPor)}, ${brDateTime(v.retiradoEm)}</li>`).join('')}</ul></details>` : ''}
     <div class="ac"><button class="btn ghost" id="vx">Fechar</button><button class="btn" id="vs">${cur ? 'Salvar correção' : 'Incluir'}</button></div>`);
   $('#vx', ov).onclick = ov.close;
+  // E001: avisa, sem impedir, quando a data de início deixa dias do mês sem valor
+  const avisa = () => {
+    const desde = $('#vd', ov).value, outros = ativos.filter(v => v !== cur);
+    const txt = V.avisoInicio(desde ? [...outros, { desde }] : ativos);
+    $('#va', ov).innerHTML = txt ? `<b class="warn">${esc(txt)}</b>` : '';
+  };
+  $('#vd', ov).oninput = avisa; avisa();
   // Relê antes de gravar e aplica só esta alteração, para não apagar o que outro gestor acabou de lançar (DT-08)
   const grava = async muda => {
     const bt = ov.querySelectorAll('button'); bt.forEach(b => { b.disabled = true; });

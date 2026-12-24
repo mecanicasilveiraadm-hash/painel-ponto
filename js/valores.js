@@ -1,6 +1,6 @@
 // Feature 016 (3.2.2): valor por hora e valores em R$. SÓ no painel: este arquivo não vai para o APK do relógio (RN-21).
 // Funções puras. Guardado em settings/valores, que só os gestores leem.
-import { fmtMin } from './calc.js';
+import { fmtMin, segunda, addDays } from './calc.js';
 import { brDate, brDateTime } from './report.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -33,6 +33,23 @@ export function valorEm(lista, date) {
   return v.length ? v[v.length - 1].centavos : null;
 }
 
+/**
+ * E001: dias sem valor no espelho em que o primeiro valor começa. O mês é o do domingo da semana da data, e o espelho
+ * conta desde a segunda-feira da primeira semana, que pode cair no mês anterior (RN-11). Nulo = nenhum.
+ */
+export function diasSemValor(lista) {
+  const v = validos(lista)[0]; if (!v) return null;
+  const mes = addDays(segunda(v.desde), 6).slice(0, 7), de = segunda(mes + '-01');
+  return de < v.desde ? { mes, de, ate: addDays(v.desde, -1) } : null;
+}
+
+/** E001: texto do aviso no cadastro; vazio quando não falta nenhum dia. */
+export function avisoInicio(lista) {
+  const f = diasSemValor(lista); if (!f) return '';
+  const dias = f.de === f.ate ? `o dia ${brDate(f.de)} fica` : `os dias de ${brDate(f.de)} a ${brDate(f.ate)} ficam`;
+  return `Atenção: no espelho de ${f.mes.slice(5)}/${f.mes.slice(0, 4)}, ${dias} sem valor. Se a pessoa já trabalhava antes de ${brDate(addDays(f.ate, 1))}, use a data de início ${brDate(f.de)} ou uma anterior.`;
+}
+
 /** Nova lista com o lançamento incluído. Não muda os anteriores (RN-16). */
 export function incluirValor(lista, { id, desde, centavos, por, em }) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(desde || '')) throw new Error('Informe a data de início.');
@@ -52,13 +69,14 @@ export const corrigirValor = (lista, id, novo) => incluirValor(retirarValor(list
 
 /**
  * RN-17 a RN-20: R$ de um funcionário. r = resultado de computePeriod.
- * Devolve centavos { extras, horas, dsr, descontos, saldo, usados } ou { semValor: true, datas }.
+ * Devolve centavos { extras, horas, dsr, descontos, saldo, usados } ou { semValor: true, datas }; com `desde` se existe valor, mas ele começa depois (E001).
  */
 export function dinheiro(r, lista) {
   const fechadas = r.weeks.filter(w => !w.aberta);
   const extras = fechadas.flatMap(w => w.extras), dividas = fechadas.flatMap(w => w.dividas);
   const datas = [...extras, ...dividas, ...r.dsrs].map(x => x.date).filter(d => valorEm(lista, d) === null).sort();
-  if (datas.length || !validos(lista).length) return { semValor: true, datas };
+  const primeiro = validos(lista)[0];
+  if (datas.length || !primeiro) return { semValor: true, datas, ...(primeiro && { desde: primeiro.desde }) };
   const soma = (l, pct) => l.reduce((a, x) => a + x.min * valorEm(lista, x.date) * (100 + (pct ? x.pct : 0)), 0);
   const cent = n => Math.round(n / 6000); // minutos × centavos × percentual ÷ (60 × 100)
   const e = cent(soma(extras, true)), h = cent(soma(dividas)), d = cent(soma(r.dsrs));
@@ -73,8 +91,11 @@ export function dinheiro(r, lista) {
 const cor = c => c > 0 ? 'pos' : c < 0 ? 'neg' : 'zero';
 const menos = c => c ? fmtBRL(-c) : fmtBRL(0);
 
+const soDesde = v => `valor só a partir de ${brDate(v.desde)}`;
+
 /** Quadro em R$ da página do funcionário (só no espelho mensal). */
 export function quadroValores(m) {
+  if (m.semValor && m.desde) return `<div class="rp-rs sem"><b>V${soDesde(m).slice(1)}.</b> Há horas ou DSR a acertar em ${brDate(m.datas[0])}, antes dessa data. Os valores em R$ não foram calculados, e esta pessoa está fora do total geral. Corrija a data de início em Parâmetros → Valor por hora.</div>`;
   if (m.semValor) return `<div class="rp-rs sem"><b>Sem valor/hora${m.datas.length && m.datas[0] !== undefined ? ` em ${brDate(m.datas[0])}` : ''}.</b> Os valores em R$ não foram calculados, e esta pessoa está fora do total geral. Cadastre em Parâmetros → Valor por hora.</div>`;
   const usado = m.usados.map((u, i) => fmtBRL(u.centavos) + (i ? ` a partir de ${brDate(u.desde)}` : '')).join(', ');
   return `<div class="rp-rs"><div class="lb">Valor por hora: ${usado}</div><div class="rs">
@@ -92,7 +113,7 @@ export function paginaResumo({ items, from, to, issuedAt, partial, logo, title =
   const nome = e => esc(e.name) + (e.active === false ? ' <small>(desligado)</small>' : '');
   const linha = ({ emp, summary: s, valores: v }) => `<tr><td class="d">${nome(emp)}${s.incompletos ? ` <small class="bad">${s.incompletos} dia(s) incompleto(s)</small>` : ''}</td>
     <td>${fmtMin(s.extra)}</td><td>${neg(s.discount - s.dsr)}</td><td>${neg(s.dsr)}</td>
-    ${v.semValor ? '<td colspan="4" class="bad">sem valor/hora</td>' : `<td class="r">${fmtBRL(v.extras)}</td><td class="r">${menos(v.horas)}</td><td class="r">${menos(v.dsr)}</td><td class="r b ${cor(v.saldo)}">${fmtBRL(v.saldo)}</td>`}</tr>`;
+    ${v.semValor ? `<td colspan="4" class="bad">${v.desde ? soDesde(v) : 'sem valor/hora'}</td>` : `<td class="r">${fmtBRL(v.extras)}</td><td class="r">${menos(v.horas)}</td><td class="r">${menos(v.dsr)}</td><td class="r b ${cor(v.saldo)}">${fmtBRL(v.saldo)}</td>`}</tr>`;
   return `<section class="rp-page rp-resumo">
     <div class="rp-head"><img src="${logo}" alt="Mecânica Silveira"><div class="rt"><div class="t1">Resumo do ${esc(title.toLowerCase())}</div>
       <div class="t2">Período: ${brDate(from)} a ${brDate(to)}</div><div class="t3">Emitido em ${esc(brDateTime(issuedAt))}</div></div></div>
@@ -101,7 +122,7 @@ export function paginaResumo({ items, from, to, issuedAt, partial, logo, title =
       <tr><th>Extras</th><th>Desconto</th><th>DSR</th><th>Extras</th><th>Desconto</th><th>DSR</th><th>Saldo</th></tr></thead>
       <tbody>${items.map(linha).join('')}</tbody>
       <tfoot><tr><td class="d" colspan="4">Total geral${sem.length ? ` (${com.length} de ${items.length} funcionários)` : ''}</td><td class="r">${fmtBRL(tot('extras'))}</td><td class="r">${menos(tot('horas'))}</td><td class="r">${menos(tot('dsr'))}</td><td class="r">${fmtBRL(tot('saldo'))}</td></tr></tfoot></table>
-    ${sem.length ? `<div class="rp-warn">Fora do total geral, por falta de valor/hora: ${sem.map(i => esc(i.emp.name)).join(', ')}.</div>` : ''}
+    ${sem.length ? `<div class="rp-warn">Fora do total geral, por falta de valor/hora: ${sem.map(i => esc(i.emp.name) + (i.valores.desde ? ` (${soDesde(i.valores)})` : '')).join(', ')}.</div>` : ''}
     <div class="rp-leg">Uso interno. As horas são acertadas por semana, de segunda a domingo; a semana conta no mês em que termina.</div>
     ${partial ? `<div class="partial"><div class="pt">RELATÓRIO PARCIAL</div><div class="pm">Emitido em ${esc(brDateTime(issuedAt))}. Só entram as semanas já fechadas.</div></div>` : ''}
   </section>`;
