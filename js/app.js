@@ -2,6 +2,7 @@ import { Fire, LS } from './fire.js';
 import * as C from './calc.js';
 import { employeePage, csvReport, brDate, brShort, brDateTime } from './report.js';
 import * as V from './valores.js';
+import { situacaoAlertas } from './alertas.js';
 import { textoProblema, linkWhatsApp, numeroWhatsApp, limparTexto, MAX_TEXTO, ehFalha, resumoFalha, textoFalha, temFalhaPendente, LUGAR_FALHA } from './problema.js';
 
 const cfg = window.PONTO_CONFIG || {};
@@ -569,6 +570,27 @@ async function lerValores() {
   try { return JSON.parse((await S.fire.get('settings/valores')).json || '{}'); }
   catch (e) { if (e.status === 404) return {}; throw new Error('não foi possível ler os valores por hora (' + e.message + ')'); }
 }
+// F018: chave liga/desliga (settings/alerts) e sinais de vida (status/*). Sem documento = desligado.
+async function cardAlertas() {
+  const box = $('#al'); if (!box) return;
+  const ler = async caminho => { try { return await S.fire.get(caminho); } catch (e) { if (e.status === 404) return null; throw e; } };
+  try {
+    const [chave, alertas, relogio] = await Promise.all(['settings/alerts', 'status/alertas', 'status/relogio'].map(ler));
+    if (!box.isConnected) return;
+    const ativo = chave?.ativo === true;
+    box.innerHTML = `<label style="display:block;margin-bottom:10px"><input type="checkbox" id="alc" ${ativo ? 'checked' : ''}> Alertas ligados</label>
+      <table class="t"><tbody>${situacaoAlertas({ ativo, alertas, relogio, now: Date.now(), settings: S.settings, holidays: S.holidays }).map(l => `<tr><td>${l.nome}</td><td>${l.vermelho ? `<b class="err">${esc(l.texto)}</b>` : esc(l.texto)}</td></tr>`).join('')}</tbody></table>
+      ${alertas?.code ? `<p class="note">Versão do programa dos alertas: ${esc(alertas.code)}</p>` : ''}`;
+    $('#alc').onchange = async ev => {
+      const c = ev.target, novo = c.checked; c.disabled = true;
+      try {
+        await S.fire.set('settings/alerts', { ativo: novo, by: S.admin.name, updatedAt: new Date() });
+        toast(novo ? 'Alertas ligados.' : 'Alertas desligados.');
+        cardAlertas();
+      } catch (e) { c.checked = !novo; c.disabled = false; toast('Erro ao salvar: ' + e.message, true); }
+    };
+  } catch (e) { box.innerHTML = `<p class="err">${e.status === 403 ? 'As regras novas do Firebase ainda não foram publicadas.' : 'Erro: ' + esc(e.message)}</p>`; }
+}
 async function cardValores() {
   const box = $('#vh'); if (!box) return;
   try {
@@ -661,12 +683,14 @@ function viewParams() {
     <div class="card"><h2>Valor por hora</h2><p class="sub">Usado só no espelho mensal do painel, para mostrar os valores em R$. Só os gestores veem; o relógio não recebe estes valores. Cada alteração é salva na hora, sem precisar de “Salvar parâmetros”.</p><div id="vh">Carregando…</div></div>
     <div class="card"><h2>Termo LGPD</h2><p class="sub">Dia em que cada funcionário assinou o termo de consentimento. É registrado no relógio: no cadastro, na reativação ou em Funcionários → nome → “Data do termo LGPD”.</p>
     <table class="t"><tbody>${S.employees.map(e => `<tr><td>${esc(e.name)}${e.active ? '' : ' <span class="note">(desligado)</span>'}</td><td>${e.termoEm ? 'assinado em ' + brDate(e.termoEm) : '<span class="note">sem data</span>'}${e.reativadoEm ? ` <span class="note">· reativado em ${brDate(e.reativadoEm)}</span>` : ''}</td></tr>`).join('')}</tbody></table></div>
+    <div class="card"><h2>Alertas no celular</h2><p class="sub">Avisos às 9h e às 14:30 nos dias de expediente, só quando houver algo, e quando o relógio ficar mais de 30 minutos sem contato. A chave é salva na hora, sem precisar de “Salvar parâmetros”.</p><div id="al">Carregando…</div></div>
     <div class="card"><h2>Modo de testes</h2><p class="sub">Enquanto ligado, aparece o botão “Reportar problema” no painel e na área do administrador do relógio (o relógio recebe em até 1 minuto). Desligue quando o sistema entrar em uso real.</p>
     <label style="display:block;margin-bottom:10px"><input type="checkbox" id="tm" ${S.testMode ? 'checked' : ''}> Modo de testes ligado</label><div class="fg">
     <label>WhatsApp para receber os problemas (com DDD)<input id="wz" inputmode="tel" placeholder="(54) 99999-9999" value="${esc(S.whatsapp)}"></label></div>
     <p class="note">O número fica guardado só na nuvem, visível apenas para os gestores.</p></div>
     <button class="btn" id="sv">Salvar parâmetros</button> <span class="note">Vale para todos os relatórios, inclusive de meses passados.</span>`;
   cardValores();
+  cardAlertas();
   $('#sv').onclick = async () => {
     const jornada = {};
     document.querySelectorAll('.jr[data-wd]').forEach(row => {
