@@ -1,5 +1,15 @@
 [
   {
+    "data": "2026-12-26",
+    "titulo": "Apagar os dados de teste e começar o uso real",
+    "itens": [
+      "Ao desligar o Modo de testes em Parâmetros, o painel pergunta se é para apagar os dados de teste ou só desligar. Apagar tira funcionários, rostos, marcações, histórico, ausências e valores por hora, na nuvem e no tablet.",
+      "Jornada, tolerâncias, feriados locais, WhatsApp, alertas e acessos continuam como estão. \"Falta automática a partir de\" passa para o início do uso real.",
+      "Antes de apagar, o painel confere se o tablet está ligado e atualizado, baixa uma cópia de segurança (sem os códigos do rosto) e pede a palavra APAGAR.",
+      "A limpeza acontece uma única vez, só pode começar até 03/01/2027 e não pode ser desfeita. Se a internet cair no meio, o painel mostra \"Continuar\". Depois de concluída, o histórico volta a ser protegido para sempre."
+    ]
+  },
+  {
     "data": "2026-12-24",
     "titulo": "Alertas do ponto no celular",
     "itens": [

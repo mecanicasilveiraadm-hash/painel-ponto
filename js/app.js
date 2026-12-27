@@ -3,6 +3,7 @@ import * as C from './calc.js';
 import { employeePage, csvReport, brDate, brShort, brDateTime } from './report.js';
 import * as V from './valores.js';
 import { situacaoAlertas } from './alertas.js';
+import * as L from './limpeza.js';
 import { textoProblema, linkWhatsApp, numeroWhatsApp, limparTexto, MAX_TEXTO, ehFalha, resumoFalha, textoFalha, temFalhaPendente, LUGAR_FALHA } from './problema.js';
 
 const cfg = window.PONTO_CONFIG || {};
@@ -13,7 +14,7 @@ const WD = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
 const WDLONG = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const MONTHS = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 
-const S = { fire: null, admin: null, employees: [], settings: C.mergeSettings(), holidays: [], absences: [], tab: 'marcacoes', pending: null, testMode: true, whatsapp: '', falhasPendentes: false };
+const S = { fire: null, admin: null, employees: [], settings: C.mergeSettings(), holidays: [], absences: [], tab: 'marcacoes', pending: null, testMode: true, whatsapp: '', falhasPendentes: false, limpeza: null };
 const VERSION = window.PONTO_VERSION || 'dev';
 let apiKey = cfg.apiKey || LS.get('ponto.apiKey') || '';
 
@@ -81,6 +82,8 @@ async function reloadBase() {
   try { const cc = await f.get('settings/calc'); if (cc.json !== JSON.stringify(C.calcCopy(S.settings))) await gravaCopiaCalc(S.settings); }
   catch (e) { if (e.status === 404) { try { await gravaCopiaCalc(S.settings); } catch { /* tenta de novo na próxima entrada */ } } }
   try { const ck = await f.get('settings/clock'); S.testMode = ck.testMode !== false; } catch { S.testMode = true; }
+  // F020: limpeza dos dados de teste. Sem as regras novas (403) ou sem resposta, segue como se nunca tivesse começado
+  try { S.limpeza = await L.lerOrdem(f); } catch { S.limpeza = null; }
   // F008 (RN-09): sem Modo de testes, a aba aparece só se houver falha automática não enviada
   if (!S.testMode) {
     try { S.falhasPendentes = temFalhaPendente(await f.query('problems', [], 'createdAt', { desc: true, limit: 50 })); } catch { S.falhasPendentes = false; }
@@ -96,7 +99,9 @@ function shell() {
   app.innerHTML = `<header class="top"><img src="img/logo.png" alt=""><b>Painel do Ponto</b><button class="ver" id="ver" title="Ver novidades">v${esc(VERSION)}</button><span class="sp"></span>
     ${S.testMode ? '<button class="rep" id="rep">Reportar problema</button>' : ''}
     <span class="who">${esc(S.admin.name)}</span><button class="btn ghost sm" id="out" style="background:none;color:#fff;border-color:#fff">Sair</button></header>
-    <nav class="tabs">${tabs().map(([k, n]) => `<button data-k="${k}" class="${S.tab === k ? 'on' : ''}">${n}</button>`).join('')}</nav><main id="main"></main>`;
+    <nav class="tabs">${tabs().map(([k, n]) => `<button data-k="${k}" class="${S.tab === k ? 'on' : ''}">${n}</button>`).join('')}</nav>
+    ${S.limpeza?.fase === 'andamento' ? `<div class="aviso"><b>Limpeza não terminada.</b> Não cadastre ninguém nem lance nada até ela terminar. <button class="btn red sm" id="lpc">Continuar</button></div>` : ''}<main id="main"></main>`;
+  if (S.limpeza?.fase === 'andamento') $('#lpc').onclick = () => limpezaAndamento();
   $('#out').onclick = () => { S.fire.signOut(); loginView(); };
   $('#ver').onclick = () => showNews();
   if (S.testMode) $('#rep').onclick = () => reportDialog();
@@ -687,7 +692,8 @@ function viewParams() {
     <div class="card"><h2>Modo de testes</h2><p class="sub">Enquanto ligado, aparece o botão “Reportar problema” no painel e na área do administrador do relógio (o relógio recebe em até 1 minuto). Desligue quando o sistema entrar em uso real.</p>
     <label style="display:block;margin-bottom:10px"><input type="checkbox" id="tm" ${S.testMode ? 'checked' : ''}> Modo de testes ligado</label><div class="fg">
     <label>WhatsApp para receber os problemas (com DDD)<input id="wz" inputmode="tel" placeholder="(54) 99999-9999" value="${esc(S.whatsapp)}"></label></div>
-    <p class="note">O número fica guardado só na nuvem, visível apenas para os gestores.</p></div>
+    <p class="note">O número fica guardado só na nuvem, visível apenas para os gestores.</p>
+    ${L.textoRegistro(S.limpeza) ? `<p><b>${esc(L.textoRegistro(S.limpeza))}</b></p>` : ''}</div>
     <button class="btn" id="sv">Salvar parâmetros</button> <span class="note">Vale para todos os relatórios, inclusive de meses passados.</span>`;
   cardValores();
   cardAlertas();
@@ -717,15 +723,129 @@ function viewParams() {
     };
     const wz = $('#wz').value.trim(), whatsapp = numeroWhatsApp(wz), testMode = $('#tm').checked;
     if (wz && !whatsapp) return toast('WhatsApp inválido. Use DDD e número, ex.: (54) 99999-9999.', true);
-    try {
+    const salvar = async () => { try {
       await S.fire.set('settings/main', { json: JSON.stringify(ns), whatsapp, by: S.admin.name, updatedAt: new Date() });
       await S.fire.set('settings/clock', { testMode, by: S.admin.name, updatedAt: new Date() });
       await gravaCopiaCalc(ns);
       const changed = testMode !== S.testMode;
       S.settings = C.mergeSettings(ns); S.whatsapp = whatsapp; S.testMode = testMode; toast('Parâmetros salvos.');
       if (changed) shell();
-    } catch (e) { toast('Erro ao salvar: ' + e.message, true); }
+    } catch (e) { toast('Erro ao salvar: ' + e.message, true); } };
+    // F020 (RN-01): desligar o Modo de testes pergunta se é para apagar os dados de teste
+    if (S.testMode && !testMode) return perguntaLimpeza({ ns, whatsapp, salvar });
+    await salvar();
   };
+}
+
+/* ------------------------------------ apagar os dados de teste (F020) */
+async function perguntaLimpeza({ ns, whatsapp, salvar }) {
+  const bt = $('#sv'); bt.disabled = true;
+  let motivo = '';
+  try {
+    S.limpeza = await L.lerOrdem(S.fire);
+    if (!L.disponivel(S.limpeza, Date.now())) return await salvar();
+  } catch (e) { motivo = e.status === 403 ? L.MENSAGENS.regras : 'Não foi possível conferir a limpeza agora: ' + e.message; } finally { bt.disabled = false; }
+  const ov = modal(`<h3>Desligar o Modo de testes</h3>
+    <p>O que fazer com os funcionários, as marcações e tudo o que foi cadastrado nos testes?</p>
+    <div style="display:grid;gap:8px"><button class="btn red" id="la" ${motivo ? 'disabled' : ''}>Apagar os dados de teste e começar o uso real</button>
+    ${motivo ? `<p class="err" style="margin:0">${esc(motivo)}</p>` : '<p class="note" style="margin:0">Você ainda vai conferir tudo antes de apagar. Só pode ser feito uma vez, até 03/01/2027.</p>'}
+    <button class="btn" id="ls">Só desligar</button><button class="btn ghost" id="lc">Cancelar</button></div>`);
+  $('#lc', ov).onclick = () => { ov.close(); $('#tm').checked = true; };
+  $('#ls', ov).onclick = () => { ov.close(); salvar(); };
+  $('#la', ov).onclick = () => { ov.close(); limpezaConferir({ ns, whatsapp }); };
+}
+/** Conferência antes de apagar: tablet, quantidades, data de início, cópia de segurança e a palavra APAGAR. */
+function limpezaConferir({ ns, whatsapp }) {
+  const ov = modal(`<h3>Apagar os dados de teste</h3>
+    <p class="err" style="font-size:14px;margin:0 0 8px"><b>Não há como desfazer.</b> Os dados saem da nuvem e do tablet.</p>
+    <h4>1. Tablet</h4><p id="lt">Conferindo…</p><button class="btn ghost sm" id="ltr">Conferir de novo</button>
+    <p class="note">O aplicativo do ponto precisa estar desinstalado do celular Moto G04s. Feche também as outras janelas do painel.</p>
+    <h4>2. O que vai sair</h4><div id="lq">Contando…</div>
+    <p class="note">Ficam: jornada e demais Parâmetros, feriados locais, WhatsApp, alertas, acessos e “Problemas do relógio”.</p>
+    <h4>3. Início do uso real</h4><div class="fl">“Falta automática a partir de” passa a ser esta data<input type="date" id="li" value="${L.INICIO_PADRAO}"></div>
+    <h4>4. Cópia de segurança</h4><button class="btn sm" id="lb" disabled>Baixar cópia de segurança</button>
+    <p class="note" id="lbn">Arquivo com tudo o que vai sair, menos os códigos do rosto. Só para consulta: não dá para trazer os dados de volta.</p>
+    <label><input type="checkbox" id="lo" disabled> Abri o arquivo e ele está certo</label>
+    <h4>5. Confirmação</h4><div class="fl">Digite ${L.PALAVRA} para liberar o botão<input id="lp" autocomplete="off" spellcheck="false"></div>
+    <p class="err" id="le"></p>
+    <div class="ac"><button class="btn ghost" id="lx">Cancelar</button><button class="btn red" id="lg" disabled>Apagar os dados de teste</button></div>`);
+  let tablet = null, contagens = null, copia = false, ocupado = false;
+  const erro = t => { $('#le', ov).textContent = t; };
+  const libera = () => {
+    $('#lb', ov).disabled = ocupado || !contagens;
+    $('#lo', ov).disabled = ocupado || !copia;
+    for (const id of ['#lx', '#ltr', '#li', '#lp']) $(id, ov).disabled = ocupado;
+    $('#lg', ov).disabled = ocupado || !(tablet?.ok && copia && $('#lo', ov).checked && L.dataValida($('#li', ov).value) && L.palavraCerta($('#lp', ov).value));
+  };
+  const confereTablet = async () => {
+    try { tablet = L.tabletPronto(await L.lerTablet(S.fire), Date.now()); } catch (e) { tablet = { ok: false, motivo: 'Não foi possível conferir o tablet: ' + e.message }; }
+    $('#lt', ov).innerHTML = `<span class="tag ${tablet.ok ? 'ok' : 'bad'}">${tablet.ok ? 'pronto' : 'falta'}</span> ${esc(tablet.motivo)}`;
+    libera(); return tablet.ok;
+  };
+  const conta = async () => {
+    copia = false; contagens = null; $('#lo', ov).checked = false;
+    try {
+      contagens = await L.contar(S.fire);
+      $('#lq', ov).innerHTML = `<table class="t"><tbody>${L.COLECOES.map(c => `<tr><td>${c.nome}</td><td><b>${contagens[c.chave]}</b></td></tr>`).join('')}<tr><td>Funcionários com valor por hora</td><td><b>${contagens.valores}</b></td></tr></tbody></table>`;
+    } catch (e) { $('#lq', ov).innerHTML = `<p class="err">Não foi possível contar: ${esc(e.message)}. Feche e tente de novo.</p>`; }
+    libera();
+  };
+  $('#lx', ov).onclick = () => { ov.close(); const c = $('#tm'); if (c) c.checked = true; };
+  $('#ltr', ov).onclick = () => { $('#lt', ov).textContent = 'Conferindo…'; confereTablet(); };
+  for (const id of ['#lo', '#li', '#lp']) $(id, ov).oninput = libera;
+  $('#lb', ov).onclick = async () => {
+    ocupado = true; copia = false; $('#lo', ov).checked = false; erro(''); libera();
+    try {
+      const c = await L.gerarCopia(S.fire, { por: S.admin.name, now: Date.now(), settings: S.settings, contagens });
+      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([c.html], { type: 'text/html;charset=utf-8' }));
+      a.download = c.nome; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      copia = true; $('#lbn', ov).textContent = `Arquivo baixado: ${c.nome}. Abra e veja se as tabelas têm os seus testes.`;
+    } catch (e) { erro('A cópia não foi gerada e nada foi apagado: ' + e.message); await conta(); }
+    ocupado = false; libera();
+  };
+  $('#lg', ov).onclick = async () => {
+    ocupado = true; erro(''); libera();
+    try {
+      if (!await confereTablet()) { erro('Nada foi apagado. ' + tablet.motivo); return; }
+      if (!L.mesmasContagens(await L.contar(S.fire), contagens)) {
+        await conta(); erro('Nada foi apagado. As quantidades mudaram depois da cópia: baixe a cópia de novo.'); return;
+      }
+      S.limpeza = await L.iniciar(S.fire, { id: uuid(), por: S.admin.name, inicio: $('#li', ov).value, settings: ns, whatsapp, contagens, now: Date.now() });
+      ov.close(); limpezaAndamento();
+    } catch (e) { erro(e.codigo ? e.message : 'Não foi possível começar: ' + e.message + '. Nada foi apagado.'); } finally { ocupado = false; libera(); }
+  };
+  libera(); confereTablet(); conta();
+}
+/** Andamento, do começo ou retomado de onde parou. Ao concluir, o painel recarrega vazio. */
+async function limpezaAndamento() {
+  const ov = modal('<h3>Apagando os dados de teste</h3><div id="lm"></div><div class="ac" id="lf"></div>');
+  const feito = {}; let etapa = 'nuvem', fechado = false;
+  const linha = (ok, atual, t) => `<li>${ok ? '✓' : atual ? '…' : '○'} ${t}</li>`;
+  const mostra = () => {
+    $('#lm', ov).innerHTML = `<ul style="list-style:none;padding:0">${linha(etapa !== 'nuvem', true, 'Apagar da nuvem' + (Object.keys(feito).length ? `: ${Object.entries(feito).map(([n, q]) => `${esc(n)} ${q}`).join(', ')}` : ''))}
+      ${linha(etapa === 'conferencia', etapa === 'tablet', 'Apagar do tablet')}${linha(false, etapa === 'conferencia', 'Conferir e concluir')}</ul>
+      ${etapa === 'tablet' ? '<p><b>Falta o tablet.</b> Ele costuma responder em até 2 minutos. Se demorar, confira o Wi-Fi dele e toque em ⚙ → Nuvem (sincronização) → Sincronizar agora.</p>' : ''}
+      <p class="note">Não cadastre ninguém até terminar. Se esta janela fechar, abra o painel de novo e toque em “Continuar”.</p>`;
+    $('#lf', ov).innerHTML = etapa === 'tablet' ? '<button class="btn ghost" id="lz">Fechar e continuar depois</button>' : '';
+    if (etapa === 'tablet') $('#lz', ov).onclick = () => { fechado = true; ov.close(); recarrega(); };
+  };
+  const recarrega = () => location.reload();
+  mostra();
+  try {
+    S.limpeza = await L.continuar(S.fire, { avisar: a => { etapa = a.etapa; if (a.nome) feito[a.nome] = a.apagados; mostra(); }, parar: () => fechado });
+    if (fechado) return;
+    $('.md', ov).innerHTML = `<h3>Limpeza concluída</h3><p>${esc(L.textoRegistro(S.limpeza))}</p>
+      <p>O sistema está vazio e pronto para o uso real a partir de <b>${brDate(S.limpeza.inicioUsoReal)}</b>. Até lá, não cadastre ninguém nem bata ponto de teste.</p>
+      <div class="ac"><button class="btn" id="lr">Abrir o painel</button></div>`;
+    $('#lr', ov).onclick = recarrega;
+  } catch (e) {
+    if (fechado) return;
+    $('.md', ov).innerHTML = `<h3>Limpeza não terminada</h3><p class="err" style="font-size:14px">A limpeza parou: ${esc(e instanceof TypeError ? 'a internet falhou.' : e.message)}</p>
+      <p>Confira a internet e toque em “Continuar”: só o que falta será apagado. Até lá, não cadastre ninguém.</p>
+      <div class="ac"><button class="btn ghost" id="lz">Fechar</button><button class="btn red" id="lk">Continuar</button></div>`;
+    $('#lz', ov).onclick = recarrega;
+    $('#lk', ov).onclick = () => { ov.close(); limpezaAndamento(); };
+  }
 }
 
 /* ------------------------------------------------------------- histórico */

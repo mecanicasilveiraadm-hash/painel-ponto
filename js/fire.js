@@ -100,10 +100,11 @@ export class Fire {
     return j;
   }
   async get(path) { return docOut(await this.#req('GET', `${this.base}/${path}`)); }
-  async list(collection) {
-    const out = []; let page = '';
+  /** campos: traz só esses (os demais nem saem da nuvem). Sem campos = documento inteiro. */
+  async list(collection, campos = []) {
+    const out = [], mask = campos.map(c => '&mask.fieldPaths=' + encodeURIComponent(c)).join(''); let page = '';
     do {
-      const j = await this.#req('GET', `${this.base}/${collection}?pageSize=300${page ? '&pageToken=' + encodeURIComponent(page) : ''}`);
+      const j = await this.#req('GET', `${this.base}/${collection}?pageSize=300${mask}${page ? '&pageToken=' + encodeURIComponent(page) : ''}`);
       (j.documents || []).forEach(d => out.push(docOut(d)));
       page = j.nextPageToken || '';
     } while (page);
@@ -129,6 +130,21 @@ export class Fire {
   async patch(path, data) {
     const mask = Object.keys(data).map(k => 'updateMask.fieldPaths=' + encodeURIComponent(k)).join('&');
     return this.#req('PATCH', `${this.base}/${path}?${mask}`, { fields: fieldsToFs(data) });
+  }
+  /** Só os identificadores de até `limit` documentos, sem baixar o conteúdo (F020). */
+  async ids(collection, limit) {
+    const j = await this.#req('POST', `${this.base}:runQuery`, { structuredQuery: { from: [{ collectionId: collection }], select: { fields: [{ fieldPath: '__name__' }] }, limit } });
+    return j.filter(x => x.document).map(x => x.document.name.split('/').pop());
+  }
+  /**
+   * Gravação única: ou tudo vale, ou nada muda (F020).
+   * escritas: { set: caminho, data, novo } (novo = só se ainda não existir) ou { del: caminho }.
+   */
+  async commit(escritas) {
+    const raiz = this.base.slice(this.base.indexOf('/v1/') + 4);
+    return this.#req('POST', `${this.base}:commit`, { writes: escritas.map(w => w.del
+      ? { delete: `${raiz}/${w.del}` }
+      : { update: { name: `${raiz}/${w.set}`, fields: fieldsToFs(w.data) }, ...(w.novo && { currentDocument: { exists: false } }) }) });
   }
   async remove(path) { return this.#req('DELETE', `${this.base}/${path}`); }
 }
